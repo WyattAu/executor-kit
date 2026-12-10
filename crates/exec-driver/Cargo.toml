@@ -13,6 +13,9 @@ categories = ["asynchronous", "os::linux-apis"]
 exec-core = { path = "../exec-core", version = "0.1.0" }
 uring-kit.workspace = true
 
+[dev-dependencies]
+libc = "0.2"
+
 # Same posture as exec-core: the FFI boundary lives one layer down in
 # uring-kit; this crate is pure safe code over its `Engine` trait.
 [lints.rust]

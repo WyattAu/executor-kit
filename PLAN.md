@@ -7,7 +7,7 @@ Status: `todo` / `doing` / `done` / `blocked`.
 |---|---|---|---|
 | M0 | Scaffold + core executor + uring loopback | **doing** | repo scaffolded; exec-core tests 3/3 green |
 | M0.1 | close-path EBADF fix + echo green | **doing** | ROOT CAUSE FOUND: `Connected::close(self)` moved fields but dropped `self` at method end → `Drop` fired a SECOND fire-and-forget close; first close retired the fd, second CQE = EBADF. Fixed with `closing` flag; test rerun pending |
-| M0.2 | fmt + clippy + commit + push + estate.yml registration | **doing** | fmt green; clippy fixes applied (drain_all → pop loop, derive(Default), echoer slicing); voice-lint PASS on docs; awaiting final test+clippy confirmation |
+| M0.2 | fmt + clippy + commit + push + estate.yml registration | **doing** | pushed to github.com/WyattAu/executor-kit (19fe401, root 32b3ce2); estate.yml pushed c54ac7f; GitHub CI tier-a running; hosting01 verification offloaded (local box saturated by unrelated miri/dbc jobs) |
 | M1 | Lifecycle hardening | todo | real cancellation (cancelled-op retention until CQE), chunked small-buffer reads, timer wheel, spawn-local (non-Send) futures |
 | M2 | Ecosystem seams | todo | tokio sidecar compat adapter; wasm lane for exec-core (`wasm-bindgen-futures` target check in CI); compio-driver backstop evaluation behind `Driver` |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |

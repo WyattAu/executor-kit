@@ -81,10 +81,23 @@ struct OpState {
 ///
 /// [`uring-kit`]: https://docs.rs/uring-kit
 pub struct UringDriver {
-    engine: UringEngine,
+    // `Send` because the `Driver` seam requires it; engines are
+    // single-threaded by contract and move between threads only at setup.
+    engine: Box<dyn Engine + Send>,
     pool: BufferPool,
     ops: Vec<Option<OpState>>,
     cqes: Vec<Cqe>,
+}
+
+impl std::fmt::Debug for UringDriver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UringDriver")
+            .field(
+                "inflight_ops",
+                &self.ops.iter().filter(|s| s.is_some()).count(),
+            )
+            .finish()
+    }
 }
 
 impl UringDriver {
@@ -116,11 +129,26 @@ impl UringDriver {
             .expect("registered buffer pool allocation failed");
         let engine = UringEngine::new(entries, Some(&pool), false)?;
         Ok(Self {
-            engine,
+            engine: Box::new(engine) as Box<dyn Engine + Send>,
             pool,
             ops: Vec::new(),
             cqes: Vec::new(),
         })
+    }
+
+    /// Assembles a driver from a prepared engine and pool.
+    ///
+    /// Test seam: the `Engine` trait exists (per uring-kit's design) so
+    /// consumers can fake the transport and drive the completion-slab
+    /// state machines deterministically.
+    #[must_use]
+    pub fn from_parts(engine: Box<dyn Engine + Send>, pool: BufferPool) -> Self {
+        Self {
+            engine,
+            pool,
+            ops: Vec::new(),
+            cqes: Vec::new(),
+        }
     }
 
     fn token(&self, op: Op, slot: u32, key: usize) -> Token {
@@ -242,6 +270,7 @@ impl DriverHandle {
 
 /// Future for [`UringDriver::connect`]: resolves to a
 /// [`Connected`] socket handle.
+#[derive(Debug)]
 pub struct Connect {
     driver: Arc<Mutex<UringDriver>>,
     addr: SocketAddr,
@@ -393,6 +422,12 @@ impl Drop for Connected {
     }
 }
 
+impl std::fmt::Debug for Connected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connected").field("fd", &self.fd).finish()
+    }
+}
+
 /// Future for [`Connected::write_all`].
 pub struct WriteAll {
     driver: Arc<Mutex<UringDriver>>,
@@ -510,6 +545,7 @@ impl Future for WriteAll {
 }
 
 /// Future for [`Connected::read`].
+#[derive(Debug)]
 pub struct Read<'a> {
     driver: Arc<Mutex<UringDriver>>,
     fd: RawFd,
@@ -618,6 +654,7 @@ impl Future for Read<'_> {
 }
 
 /// Future for [`Connected::close`].
+#[derive(Debug)]
 pub struct Close {
     driver: Arc<Mutex<UringDriver>>,
     fd: RawFd,

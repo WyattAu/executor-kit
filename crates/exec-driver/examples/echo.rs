@@ -37,7 +37,8 @@ fn main() {
             if n == 0 {
                 break;
             }
-            sock.write_all(&buf[..n]).expect("write");
+            sock.write_all(buf.get(..n).expect("echo read within buffer"))
+                .expect("write");
         }
     });
 
