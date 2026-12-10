@@ -37,7 +37,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
 
 use task::{MainWake, Shared, Task, TaskFuture};
 
@@ -179,6 +181,7 @@ impl Executor {
     /// One idle pass: fire expired timers, then wait (driver tick or
     /// condvar park) capped at the next deadline, then fire again. Timer
     /// wakers wake tasks through the normal ready queue.
+    #[cfg(not(target_family = "wasm"))]
     fn idle(&mut self) {
         let now = Instant::now();
         self.timer.fire_expired(now);
@@ -194,6 +197,21 @@ impl Executor {
             None => self.shared.park_until_work_timeout(wait),
         }
         self.timer.fire_expired(Instant::now());
+    }
+
+    /// wasm: no clock (on `wasm32-unknown-unknown`), no parking: drive
+    /// non-blocking backend work once, then yield to the host. Timers are
+    /// unsupported in this lane (documented in ARCHITECTURE.md).
+    #[cfg(target_family = "wasm")]
+    fn idle(&mut self) {
+        if let Some(driver) = &self.driver {
+            driver
+                .lock()
+                .expect("driver mutex poisoned")
+                .poll_once(Some(Duration::ZERO))
+                .expect("driver event-loop failure is unrecoverable (Driver contract)");
+        }
+        std::thread::yield_now();
     }
 }
 

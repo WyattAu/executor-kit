@@ -88,6 +88,7 @@ impl Shared {
     }
 
     /// Parks the driving thread for at most `dur` (timer-capped idle).
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn park_until_work_timeout(&self, dur: std::time::Duration) {
         let gate = self.gate.lock().expect("idle gate mutex poisoned");
         let (mut gate, _timed_out) = self
@@ -97,6 +98,7 @@ impl Shared {
         gate.any_work = false;
         gate.main_woken = false;
     }
+
 }
 
 /// A scheduled task: boxed future plus its shared queue handle.

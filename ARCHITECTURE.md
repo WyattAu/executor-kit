@@ -70,5 +70,7 @@ see uring-kit's write-resume contract).
   type. Owned-local futures (monoio `LocalOwn` style) are M2.
 - Idle = ticked `poll_once` (10 ms): kernel blocking does the real
   sleeping; the tick bounds wake latency without a separate eventfd.
-- No timer wheel, no cancellation, no tokio adapter: M1/M2, in order of
-  consumer demand.
+- wasm lane: exec-core compiles for `wasm32-unknown-unknown` (CI-checked);
+  parking and threads are target-gated away (yield-to-host idle), and
+  timers are unsupported there (`Instant` does not exist on that target).
+  The io_uring driver is Linux-only by declaration and excluded.

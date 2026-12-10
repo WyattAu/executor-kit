@@ -34,3 +34,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Criterion smoke (sanity, not a gate)
         run: cargo bench -- --test
+
+  wasm-core:
+    name: wasm (exec-core, wasm32-unknown-unknown)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: exec-core compiles for wasm (drivers are Linux-only)
+        run: cargo check -p exec-core --target wasm32-unknown-unknown

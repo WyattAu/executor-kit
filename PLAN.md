@@ -13,7 +13,10 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M1c | Timer wheel + sleep/timeout | done | deadline-ordered wheel in exec-core; idle wait capped at next deadline (driver tick or condvar timeout); 6 tests (ordering, wake, cancel-safe timeout) |
 | M1d | spawn_blocking (bounded pool) | done | exec-core blocking pool (lazy workers, cap 4, shutdown on executor drop); 4 tests |
 | M1e | Owned-local (non-Send) tasks | blocked | std `Wake` requires Send+Sync for `Arc<W>`; a !Send waker needs raw-waker construction (M3, unsafe) |
-| M2 | Ecosystem seams | todo | tokio sidecar compat adapter; wasm lane for exec-core (`wasm-bindgen-futures` target check in CI); compio-driver backstop evaluation behind `Driver` |
+| M2a | wasm lane (exec-core) | done | target-gated idle/park/blocking (no parking or threads on wasm; timers unsupported on wasm32-unknown-unknown, documented); `cargo check --target wasm32-unknown-unknown` clean; CI job added |
+| M2b | mio/epoll fallback driver | todo | needs its own op-future layer (uring-kit's Engine trait is uring-shaped): a full second backend |
+| M2c | compio-driver backstop spike | todo | bench our uring backend vs compio-driver on the same op suite; adopt/defer ADR |
+| M2d | tokio sidecar compat adapter | todo | roadmap S4 |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
 | M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |
 

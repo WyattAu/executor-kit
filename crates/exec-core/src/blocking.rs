@@ -23,6 +23,7 @@ struct PoolInner {
 }
 
 #[derive(Default)]
+#[cfg_attr(target_family = "wasm", allow(dead_code))] // pool is native-only
 struct Queue {
     jobs: VecDeque<Job>,
     workers: usize,
@@ -30,6 +31,7 @@ struct Queue {
 }
 
 impl PoolInner {
+    #[cfg(not(target_family = "wasm"))]
     fn submit(self: &Arc<Self>, job: Job) {
         let mut q = self.queue.lock().expect("blocking queue mutex poisoned");
         q.jobs.push_back(job);
@@ -46,6 +48,7 @@ impl PoolInner {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn worker_loop(pool: &Arc<PoolInner>) {
     loop {
         let job = {
@@ -101,16 +104,28 @@ impl BlockingPool {
             done: false,
         }));
         let notify = Notify::new();
-        let s2 = Arc::clone(&state);
-        let n2 = notify.clone();
-        self.inner.submit(Box::new(move || {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let s2 = Arc::clone(&state);
+            let n2 = notify.clone();
+            self.inner.submit(Box::new(move || {
+                let value = f();
+                let mut s = s2.lock().expect("join state mutex poisoned");
+                s.value = Some(value);
+                s.done = true;
+                drop(s);
+                n2.notify();
+            }));
+        }
+        // wasm has no threads: blocking work runs inline on the executor
+        // thread (documented degradation; the value is still awaitable).
+        #[cfg(target_family = "wasm")]
+        {
             let value = f();
-            let mut s = s2.lock().expect("join state mutex poisoned");
+            let mut s = state.lock().expect("join state mutex poisoned");
             s.value = Some(value);
             s.done = true;
-            drop(s);
-            n2.notify();
-        }));
+        }
         Join {
             state,
             notified: notify.notified(),
