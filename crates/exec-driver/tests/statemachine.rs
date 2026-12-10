@@ -498,3 +498,249 @@ fn driver_routes_cqes_by_generation() {
     };
     assert_eq!(n, 2);
 }
+
+#[test]
+fn connect_drop_before_poll_submits_nothing() {
+    let mock = MockEngine::new();
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    // Never polled: Drop must take the not-submitted path.
+    drop(
+        handle
+            .connect("127.0.0.1:9".parse().expect("addr"))
+            .expect("submit"),
+    );
+    dispatch(&driver); // no CQE, no panic
+}
+
+#[test]
+fn connect_drop_after_pending_orphans() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Pending)));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let mut connect = handle
+        .connect("127.0.0.1:9".parse().expect("addr"))
+        .expect("submit");
+    assert!(poll_connect(&mut connect).is_pending());
+    drop(connect);
+    push_cqe(&cqes, 0, Ok(0));
+    dispatch(&driver); // frees the orphaned entry
+    dispatch(&driver); // and stays quiet afterwards
+}
+
+#[test]
+fn connected_drop_submits_fire_and_forget_close() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.close_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(0)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    drop(conn); // unclosed handle: Drop queues a close
+    dispatch(&driver); // its CQE is consumed with no waker
+}
+
+#[test]
+fn write_all_inline_done_completes() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.write_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(5)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut write = conn.write_all(b"hello");
+    ready(poll_fut(&mut write), "write completed").expect("write ok");
+}
+
+#[test]
+fn write_all_cqe_error_and_zero_bytes() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.write_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let write_scripts = Arc::clone(&mock.write_scripts);
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut write = conn.write_all(b"data");
+    assert!(poll_fut(&mut write).is_pending());
+    push_cqe(&cqes, 0, Err(io::Error::from_raw_os_error(32))); // EPIPE
+    dispatch(&driver);
+    let err = ready(poll_fut(&mut write), "write resolution").expect_err("write must fail");
+    assert_eq!(err.raw_os_error(), Some(32));
+
+    // Zero-byte completion is an error, not success.
+    write_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let mut write = conn.write_all(b"more");
+    assert!(poll_fut(&mut write).is_pending());
+    push_cqe(&cqes, 0, Ok(0));
+    dispatch(&driver);
+    let err = ready(poll_fut(&mut write), "write resolution").expect_err("zero write must fail");
+    assert!(err.to_string().contains("zero bytes"));
+}
+
+#[test]
+fn read_inline_done_completes() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(2)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut buf = vec![0u8; 64];
+    let mut read = conn.read(&mut buf);
+    assert_eq!(
+        ready(poll_fut(&mut read), "read completed").expect("read ok"),
+        2
+    );
+}
+
+#[test]
+fn read_cqe_error_surfaces() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut buf = vec![0u8; 64];
+    let mut read = conn.read(&mut buf);
+    assert!(poll_fut(&mut read).is_pending());
+    push_cqe(&cqes, 0, Err(io::Error::from_raw_os_error(104))); // ECONNRESET
+    dispatch(&driver);
+    let err = ready(poll_fut(&mut read), "read resolution").expect_err("read must fail");
+    assert_eq!(err.raw_os_error(), Some(104));
+}
+
+#[test]
+fn read_drop_after_pending_orphans() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut buf = vec![0u8; 64];
+    let mut read = conn.read(&mut buf);
+    assert!(poll_fut(&mut read).is_pending());
+    drop(read);
+    push_cqe(&cqes, 0, Ok(1));
+    dispatch(&driver);
+    dispatch(&driver);
+}
+
+#[test]
+fn close_pending_then_cqe_and_error() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.close_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut close = conn.close();
+    assert!(poll_fut(&mut close).is_pending());
+    push_cqe(&cqes, 0, Ok(0));
+    dispatch(&driver);
+    ready(poll_fut(&mut close), "close completed").expect("close ok");
+
+    // CQE error path on a second connection.
+    let mock2 = MockEngine::new();
+    mock2
+        .connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock2
+        .close_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver2, cqes2) = driver_with(mock2);
+    let handle2 = DriverHandle::new(driver2.clone());
+    let conn2 = connect_inline(&handle2);
+    let mut close2 = conn2.close();
+    assert!(poll_fut(&mut close2).is_pending());
+    push_cqe(&cqes2, 0, Err(io::Error::from_raw_os_error(9)));
+    dispatch(&driver2);
+    let err = ready(poll_fut(&mut close2), "close resolution").expect_err("close must fail");
+    assert_eq!(err.raw_os_error(), Some(9));
+}
+
+#[test]
+fn close_drop_after_pending_orphans() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.close_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let conn = connect_inline(&handle);
+    let mut close = conn.close();
+    assert!(poll_fut(&mut close).is_pending());
+    drop(close);
+    push_cqe(&cqes, 0, Ok(0));
+    dispatch(&driver);
+    dispatch(&driver);
+}

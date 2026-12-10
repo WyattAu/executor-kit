@@ -1,5 +1,6 @@
 //! Core executor tests: spawn ordering, yield interleaving, remote wake.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -78,4 +79,41 @@ fn remote_spawn_wakes_parked_executor() {
         done_notify.notified().await;
     });
     assert_eq!(done.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn notify_before_wait_is_immediately_ready() {
+    let notify = Notify::new();
+    notify.notify();
+    let mut fut = notify.notified();
+    match std::pin::Pin::new(&mut fut)
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(()) => {}
+        std::task::Poll::Pending => panic!("expected immediate readiness"),
+    }
+}
+
+#[test]
+fn notify_wakes_registered_waker() {
+    let notify = Notify::new();
+    let mut fut = notify.notified();
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::pin::Pin::new(&mut fut).poll(&mut cx).is_pending());
+    notify.notify(); // wakes the registered (noop) waker
+    assert!(std::pin::Pin::new(&mut fut).poll(&mut cx).is_ready());
+}
+
+#[test]
+fn yield_now_outside_executor_resolves_on_second_poll() {
+    let mut fut = yield_now();
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::pin::Pin::new(&mut fut).poll(&mut cx).is_pending());
+    assert!(std::pin::Pin::new(&mut fut).poll(&mut cx).is_ready());
+}
+
+#[test]
+fn default_executor_runs_main() {
+    let mut ex = Executor::default();
+    assert_eq!(ex.block_on(async { 7 }), 7);
 }
