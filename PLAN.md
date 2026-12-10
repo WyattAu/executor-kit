@@ -10,7 +10,9 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M0.2 | fmt + clippy + commit + push + estate.yml registration | done | github.com/WyattAu/executor-kit live; estate.yml c54ac7f; CI green on 7789208 |
 | M1a | Server basics: bind/accept | done | DriverHandle::bind + Listener/Accept over Engine::add_listener/accept; listener entry persists across orphaned CQEs (bug caught by test); 24 driver tests |
 | M1b | Cancellation (IORING_OP_ASYNC_CANCEL) | blocked | uring-kit Engine has no cancel method; needs an upstream uring-kit addition first |
-| M1c | Timers + spawn_blocking + owned-local tasks | todo | roadmap S2 |
+| M1c | Timer wheel + sleep/timeout | done | deadline-ordered wheel in exec-core; idle wait capped at next deadline (driver tick or condvar timeout); 6 tests (ordering, wake, cancel-safe timeout) |
+| M1d | spawn_blocking (bounded pool) | done | exec-core blocking pool (lazy workers, cap 4, shutdown on executor drop); 4 tests |
+| M1e | Owned-local (non-Send) tasks | blocked | std `Wake` requires Send+Sync for `Arc<W>`; a !Send waker needs raw-waker construction (M3, unsafe) |
 | M2 | Ecosystem seams | todo | tokio sidecar compat adapter; wasm lane for exec-core (`wasm-bindgen-futures` target check in CI); compio-driver backstop evaluation behind `Driver` |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
 | M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |

@@ -87,17 +87,13 @@ impl Shared {
             .pop_front()
     }
 
-    /// Parks the driving thread until work is signaled. Both flags are
-    /// consumed before returning (the caller re-polls main and drains
-    /// queues regardless).
-    pub(crate) fn park_until_work(&self) {
-        let mut gate = self.gate.lock().expect("idle gate mutex poisoned");
-        while !gate.any_work && !gate.main_woken {
-            gate = self
-                .cvar
-                .wait(gate)
-                .expect("idle gate mutex poisoned while parked");
-        }
+    /// Parks the driving thread for at most `dur` (timer-capped idle).
+    pub(crate) fn park_until_work_timeout(&self, dur: std::time::Duration) {
+        let gate = self.gate.lock().expect("idle gate mutex poisoned");
+        let (mut gate, _timed_out) = self
+            .cvar
+            .wait_timeout(gate, dur)
+            .expect("idle gate mutex poisoned while parked");
         gate.any_work = false;
         gate.main_woken = false;
     }

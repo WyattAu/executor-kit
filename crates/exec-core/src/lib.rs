@@ -23,17 +23,21 @@
 #![deny(missing_docs)]
 
 pub use driver::Driver;
+pub mod blocking;
 pub mod driver;
 pub mod sync;
 mod task;
+pub mod time;
 
+pub use blocking::{BlockingPool, Join};
 pub use sync::Notify;
+pub use time::{sleep, timeout, Elapsed, Sleep, Timer};
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use task::{MainWake, Shared, Task, TaskFuture};
 
@@ -57,6 +61,8 @@ thread_local! {
 pub struct Executor {
     shared: Arc<Shared>,
     driver: Option<Arc<Mutex<dyn Driver>>>,
+    timer: Timer,
+    blocking: BlockingPool,
 }
 
 impl Default for Executor {
@@ -72,6 +78,8 @@ impl Executor {
         Self {
             shared: Shared::new(),
             driver: None,
+            timer: Timer::new(),
+            blocking: BlockingPool::default(),
         }
     }
 
@@ -81,6 +89,8 @@ impl Executor {
         Self {
             shared: Shared::new(),
             driver: Some(driver),
+            timer: Timer::new(),
+            blocking: BlockingPool::default(),
         }
     }
 
@@ -90,6 +100,17 @@ impl Executor {
         Handle {
             shared: Arc::clone(&self.shared),
         }
+    }
+
+    /// Runs `f` on the bounded blocking pool and returns an awaitable
+    /// result (the future is dropped only to abandon the value; the job
+    /// always finishes).
+    pub fn spawn_blocking<F, T>(&self, f: F) -> Join<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        self.blocking.spawn(f)
     }
 
     /// Queues a task on this thread's ready queue.
@@ -112,13 +133,13 @@ impl Executor {
         loop {
             // Re-poll main: on entry and after any wake signaled through
             // the gate. `CURRENT_WAKER` is set so main may `yield_now`.
-            let out = {
+            let out = time::with_timer(self.timer.clone(), || {
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(main_waker.clone()));
                 let mut cx = Context::from_waker(&main_waker);
                 let out = main.as_mut().poll(&mut cx);
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
                 out
-            };
+            });
             if let Poll::Ready(out) = out {
                 return out;
             }
@@ -140,32 +161,39 @@ impl Executor {
                 return;
             };
             let waker = Waker::from(Arc::clone(&task));
-            CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
-            let mut cx = Context::from_waker(&waker);
-            let mut guard = task.fut.lock().expect("task future mutex poisoned");
-            if let Some(fut) = guard.as_mut() {
-                if fut.as_mut().poll(&mut cx).is_ready() {
-                    *guard = None;
+            time::with_timer(self.timer.clone(), || {
+                CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
+                let mut cx = Context::from_waker(&waker);
+                let mut guard = task.fut.lock().expect("task future mutex poisoned");
+                if let Some(fut) = guard.as_mut() {
+                    if fut.as_mut().poll(&mut cx).is_ready() {
+                        *guard = None;
+                    }
                 }
-            }
-            drop(guard);
-            CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
+                drop(guard);
+                CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
+            });
         }
     }
 
-    /// One idle pass: drive the backend (ticked), or park on the gate
-    /// when no driver is installed (all wakes then arrive through
-    /// task/remote signals).
+    /// One idle pass: fire expired timers, then wait (driver tick or
+    /// condvar park) capped at the next deadline, then fire again. Timer
+    /// wakers wake tasks through the normal ready queue.
     fn idle(&mut self) {
+        let now = Instant::now();
+        self.timer.fire_expired(now);
+        let until_next = self.timer.time_until_next(now).unwrap_or(IDLE_TICK);
+        let wait = until_next.min(IDLE_TICK);
         match &self.driver {
             Some(driver) => {
                 let mut driver = driver.lock().expect("driver mutex poisoned");
                 driver
-                    .poll_once(Some(IDLE_TICK))
+                    .poll_once(Some(wait))
                     .expect("driver event-loop failure is unrecoverable (Driver contract)");
             }
-            None => self.shared.park_until_work(),
+            None => self.shared.park_until_work_timeout(wait),
         }
+        self.timer.fire_expired(Instant::now());
     }
 }
 
