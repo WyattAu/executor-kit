@@ -1,0 +1,679 @@
+//! # exec-driver
+//!
+//! IO driver backends for [`exec_core`]. The io_uring backend wraps the
+//! estate's [`uring-kit`] substrate (ring lifecycle, registered buffers,
+//! completion dispatch) and adapts its completion-based `Engine` trait
+//! into futures the executor can poll.
+//!
+//! Lifecycle model (tokio's slab pattern, adapted to uring-kit tokens):
+//! every in-flight op occupies a slab entry indexed by the token's
+//! generation field. The entry holds the registered-buffer slot (if any),
+//! the waker, and the completion result. Slots are released when the
+//! entry is removed: at result pickup (read copies data out first) or at
+//! CQE time for orphaned submissions.
+//!
+//! v0.1 gaps (see PLAN.md M1): dropping a pending op future orphans the
+//! submission rather than cancelling it; `Read` requires a caller buffer
+//! of at least one registered-buffer chunk (`DEFAULT_BUF_SIZE`).
+//!
+//! ```no_run
+//! use std::sync::{Arc, Mutex};
+//! use exec_core::Executor;
+//! use exec_driver::{DriverHandle, UringDriver};
+//!
+//! let driver = Arc::new(Mutex::new(UringDriver::new(64).expect("ring")));
+//! let handle = DriverHandle::new(driver.clone());
+//! let mut ex = Executor::with_driver(handle.driver());
+//! ex.block_on(async {
+//!     let conn = handle
+//!         .connect("127.0.0.1:8080".parse().expect("addr"))
+//!         .expect("submit")
+//!         .await
+//!         .expect("connect");
+//!     conn.write_all(b"ping").await.expect("write");
+//! });
+//! ```
+//!
+//! [`uring-kit`]: https://docs.rs/uring-kit
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
+use std::os::fd::RawFd;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+pub use exec_core;
+use exec_core::Driver;
+use uring_kit::token::{Op, Token};
+use uring_kit::{BufferPool, Cqe, Engine, Probe, UringEngine};
+
+use uring_kit::Poll as EnginePoll;
+
+/// Slab index for operations not yet submitted.
+const INVALID_KEY: usize = usize::MAX;
+/// Upper bound on in-flight ops: the token's generation field is 24 bits.
+const MAX_INFLIGHT: usize = 1 << 24;
+/// Default ring size.
+pub const DEFAULT_RING_ENTRIES: u32 = 256;
+/// Default registered-buffer pool size (slots).
+pub const DEFAULT_POOL_CAPACITY: usize = 256;
+
+#[derive(Default)]
+struct OpState {
+    waker: Option<Waker>,
+    result: Option<io::Result<u32>>,
+    /// Reserved registered-buffer slot; released when the state is
+    /// removed (never while a CQE is outstanding — the kernel owns the
+    /// buffer until completion).
+    slot: Option<u32>,
+}
+
+/// io_uring driver over [`uring-kit`]: owns the ring, the registered
+/// buffer pool, and the completion slab. Single-threaded by contract
+/// (the executor owns it; the `Mutex` coordinates op futures on the
+/// same thread).
+///
+/// [`uring-kit`]: https://docs.rs/uring-kit
+pub struct UringDriver {
+    engine: UringEngine,
+    pool: BufferPool,
+    ops: Vec<Option<OpState>>,
+    cqes: Vec<Cqe>,
+}
+
+impl UringDriver {
+    /// Whether the current kernel can run this backend (probe-gated:
+    /// io_uring present and new enough for `CONNECT`).
+    #[must_use]
+    pub fn available() -> bool {
+        match Probe::detect() {
+            Ok(probe) => probe.at_least(5, 5),
+            Err(_) => false,
+        }
+    }
+
+    /// Creates a driver with the default pool shape. Wrap the result in
+    /// a [`DriverHandle`] to start operations.
+    ///
+    /// # Errors
+    /// Ring creation or buffer-pool registration failure.
+    pub fn new(entries: u32) -> io::Result<Self> {
+        Self::with_pool(entries, DEFAULT_POOL_CAPACITY, uring_kit::DEFAULT_BUF_SIZE)
+    }
+
+    /// Creates a driver with an explicit pool shape.
+    ///
+    /// # Errors
+    /// Ring creation or buffer-pool registration failure.
+    pub fn with_pool(entries: u32, pool_capacity: usize, buf_size: usize) -> io::Result<Self> {
+        let pool = BufferPool::new(pool_capacity, buf_size)
+            .expect("registered buffer pool allocation failed");
+        let engine = UringEngine::new(entries, Some(&pool), false)?;
+        Ok(Self {
+            engine,
+            pool,
+            ops: Vec::new(),
+            cqes: Vec::new(),
+        })
+    }
+
+    fn token(&self, op: Op, slot: u32, key: usize) -> Token {
+        let gen = u32::try_from(key).expect("slab index within token generation width");
+        Token::new(op, slot, gen, 0)
+    }
+
+    fn alloc(&mut self) -> Option<usize> {
+        for (idx, state) in self.ops.iter_mut().enumerate() {
+            if state.is_none() {
+                *state = Some(OpState::default());
+                return Some(idx);
+            }
+        }
+        if self.ops.len() >= MAX_INFLIGHT {
+            return None;
+        }
+        self.ops.push(Some(OpState::default()));
+        Some(self.ops.len() - 1)
+    }
+
+    fn register_waker(&mut self, key: usize, waker: &Waker) {
+        if let Some(Some(state)) = self.ops.get_mut(key) {
+            state.waker = Some(waker.clone());
+        }
+    }
+
+    fn take_result(&mut self, key: usize) -> Option<io::Result<u32>> {
+        match self.ops.get_mut(key) {
+            Some(Some(state)) => state.result.take(),
+            _ => None,
+        }
+    }
+
+    /// Removes a slab entry, releasing its registered-buffer slot.
+    fn free_key(&mut self, key: usize) {
+        if let Some(entry) = self.ops.get_mut(key) {
+            if let Some(state) = entry.as_mut() {
+                if let Some(slot) = state.slot.take() {
+                    self.pool.release(slot);
+                }
+            }
+            *entry = None;
+        }
+    }
+
+    fn stage_slot(&mut self, key: usize, slot: u32) {
+        if let Some(Some(state)) = self.ops.get_mut(key) {
+            state.slot = Some(slot);
+        }
+    }
+}
+
+impl Driver for UringDriver {
+    fn poll_once(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        self.cqes.clear();
+        self.engine.poll(timeout, &mut self.cqes)?;
+        // Completion routing is per-token and one CQE per op, so
+        // processing order carries no semantics; `pop` avoids the
+        // drain-into-new-Vec allocation.
+        while let Some(cqe) = self.cqes.pop() {
+            let key = usize::try_from(cqe.token.generation()).expect("generation fits in usize");
+            let mut wake_now = None;
+            let mut orphan = false;
+            if let Some(Some(state)) = self.ops.get_mut(key) {
+                state.result = Some(cqe.result);
+                match state.waker.take() {
+                    Some(waker) => wake_now = Some(waker),
+                    None => orphan = true,
+                }
+            }
+            if orphan {
+                // Submission outlived its future: release its resources.
+                self.free_key(key);
+            }
+            if let Some(waker) = wake_now {
+                waker.wake();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Typed handle to a driver shared between the executor and op futures.
+/// Cloneable; the API surface for starting operations.
+#[derive(Clone)]
+pub struct DriverHandle(pub Arc<Mutex<UringDriver>>);
+
+impl DriverHandle {
+    /// Wraps a driver.
+    #[must_use]
+    pub fn new(driver: Arc<Mutex<UringDriver>>) -> Self {
+        Self(driver)
+    }
+
+    /// The wrapped driver for [`exec_core::Executor::with_driver`].
+    #[must_use]
+    pub fn driver(&self) -> Arc<Mutex<dyn Driver>> {
+        let concrete: Arc<Mutex<UringDriver>> = Arc::clone(&self.0);
+        let driver: Arc<Mutex<dyn Driver>> = concrete;
+        driver
+    }
+
+    /// Starts a nonblocking connect to `addr`.
+    ///
+    /// # Errors
+    /// Socket creation failure at submission time (returned by the
+    /// future otherwise).
+    pub fn connect(&self, addr: SocketAddr) -> io::Result<Connect> {
+        Ok(Connect {
+            driver: Arc::clone(&self.0),
+            addr,
+            fd: -1,
+            key: INVALID_KEY,
+            submitted: false,
+        })
+    }
+}
+
+/// Future for [`UringDriver::connect`]: resolves to a
+/// [`Connected`] socket handle.
+pub struct Connect {
+    driver: Arc<Mutex<UringDriver>>,
+    addr: SocketAddr,
+    fd: RawFd,
+    key: usize,
+    submitted: bool,
+}
+
+impl Drop for Connect {
+    fn drop(&mut self) {
+        if !self.submitted {
+            return;
+        }
+        // Orphan the submission: poll_once frees the slab entry at CQE
+        // time. The fd stays alive until `Connected`'s close path (M1:
+        // real cancellation).
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+            state.waker = None;
+        }
+    }
+}
+
+impl Future for Connect {
+    type Output = io::Result<Connected>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        if !this.submitted {
+            let key = driver.alloc().expect("in-flight operation table exhausted");
+            let token = driver.token(Op::Connect, 0, key);
+            match driver.engine.connect(token, this.addr) {
+                Ok((fd, EnginePoll::Done(_))) => {
+                    driver.free_key(key);
+                    return Poll::Ready(Ok(Connected {
+                        fd,
+                        driver: Arc::clone(&this.driver),
+                        closing: false,
+                    }));
+                }
+                Ok((fd, EnginePoll::Pending)) => {
+                    this.fd = fd;
+                    this.key = key;
+                    this.submitted = true;
+                    driver.register_waker(key, cx.waker());
+                    return Poll::Pending;
+                }
+                Err(e) => {
+                    driver.free_key(key);
+                    return Poll::Ready(Err(e));
+                }
+            }
+        }
+        if let Some(res) = driver.take_result(this.key) {
+            driver.free_key(this.key);
+            this.key = INVALID_KEY;
+            return match res {
+                Ok(0) => Poll::Ready(Ok(Connected {
+                    fd: this.fd,
+                    driver: Arc::clone(&this.driver),
+                    closing: false,
+                })),
+                Ok(_) => Poll::Ready(Err(io::Error::other(
+                    "connect CQE reported an unexpected value",
+                ))),
+                Err(e) => Poll::Ready(Err(e)),
+            };
+        }
+        driver.register_waker(this.key, cx.waker());
+        Poll::Pending
+    }
+}
+
+/// An established socket: fd plus the driver it belongs to. IO futures
+/// borrow the fd; [`Connected::close`] consumes the handle.
+pub struct Connected {
+    fd: RawFd,
+    driver: Arc<Mutex<UringDriver>>,
+    /// Set by `close()`: the `Close` future owns fd retirement, so the
+    /// `Drop` fire-and-forget must stay out of the way (it would submit a
+    /// SECOND close that lands after the first one closed the fd — EBADF).
+    closing: bool,
+}
+
+impl Connected {
+    /// The kernel file descriptor.
+    #[must_use]
+    pub fn fd(&self) -> RawFd {
+        self.fd
+    }
+
+    /// Queues `data` for a full write; resolves when every byte is
+    /// acknowledged by the kernel. Partial completions restage the
+    /// remainder (one memcpy per chunk — M3 removes it via zero-copy).
+    pub fn write_all(&self, data: &[u8]) -> WriteAll {
+        WriteAll {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            data: data.to_vec(),
+            written: 0,
+            slot: None,
+            key: INVALID_KEY,
+        }
+    }
+
+    /// Queues one read into `buf`. The buffer must be at least one
+    /// registered-buffer chunk (`uring_kit::DEFAULT_BUF_SIZE`); a peer
+    /// burst fills the whole slot and a smaller buffer would truncate
+    /// silently — v0.1 rejects that invariant at runtime instead (M1:
+    /// chunked small-buffer reads). Returns `Ok(0)` on EOF.
+    pub fn read<'a>(&'a self, buf: &'a mut [u8]) -> Read<'a> {
+        Read {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            buf,
+            slot: None,
+            key: INVALID_KEY,
+            submitted: false,
+        }
+    }
+
+    /// Closes the socket; the fd is retired by the kernel on completion.
+    pub fn close(mut self) -> Close {
+        self.closing = true;
+        Close {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            key: INVALID_KEY,
+            submitted: false,
+        }
+    }
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        if self.closing {
+            // `close()` handed fd retirement to the `Close` future.
+            return;
+        }
+        // Fire-and-forget close when the handle is dropped unclosed: the
+        // close CQE frees its slab entry via poll_once (no waker).
+        // v0.1 contract: no ops in flight when dropping unclosed.
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if let Some(key) = driver.alloc() {
+            let token = driver.token(Op::Close, 0, key);
+            let _ = driver.engine.close(token, self.fd);
+        }
+    }
+}
+
+/// Future for [`Connected::write_all`].
+pub struct WriteAll {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    data: Vec<u8>,
+    written: usize,
+    slot: Option<u32>,
+    key: usize,
+}
+
+impl Drop for WriteAll {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if self.key == INVALID_KEY {
+            // Never submitted: release any uncommitted slot.
+            driver.free_key(self.key);
+        } else {
+            // Orphan an in-flight submission: poll_once frees the slab
+            // entry (and its registered-buffer slot) at CQE time, when
+            // the kernel has let go of the buffer.
+            if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+                state.waker = None;
+            }
+        }
+    }
+}
+
+impl Future for WriteAll {
+    type Output = io::Result<()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        loop {
+            if this.written == this.data.len() {
+                driver.free_key(this.key);
+                this.key = INVALID_KEY;
+                return Poll::Ready(Ok(()));
+            }
+            if let Some(res) = driver.take_result(this.key) {
+                match res {
+                    Ok(n) => {
+                        if n == 0 {
+                            driver.free_key(this.key);
+                            this.key = INVALID_KEY;
+                            return Poll::Ready(Err(io::Error::other(
+                                "write completed with zero bytes",
+                            )));
+                        }
+                        this.written += n as usize;
+                        continue;
+                    }
+                    Err(e) => {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        return Poll::Ready(Err(e));
+                    }
+                }
+            }
+            let slot = match this.slot {
+                Some(slot) => slot,
+                None => {
+                    let slot = driver
+                        .pool
+                        .take()
+                        .expect("registered buffer pool exhausted");
+                    this.slot = Some(slot);
+                    slot
+                }
+            };
+            if this.key == INVALID_KEY {
+                let key = driver.alloc().expect("in-flight operation table exhausted");
+                this.key = key;
+            }
+            driver.stage_slot(this.key, slot);
+            // Stage the next chunk of unconfirmed data into the slot.
+            let remaining = this.data.len() - this.written;
+            let chunk = remaining.min(driver.pool.buf_size());
+            {
+                let src = this
+                    .data
+                    .get(this.written..this.written + chunk)
+                    .expect("chunk within data bounds");
+                let dst = driver
+                    .pool
+                    .slot_mut(slot)
+                    .get_mut(..chunk)
+                    .expect("chunk within pool buffer");
+                dst.copy_from_slice(src);
+            }
+            let token = driver.token(Op::Write, slot, this.key);
+            match driver.engine.write(token, this.fd, slot, chunk, 0) {
+                Ok(EnginePoll::Done(n)) => {
+                    if n == 0 {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        return Poll::Ready(Err(io::Error::other(
+                            "write completed with zero bytes",
+                        )));
+                    }
+                    this.written += n as usize;
+                }
+                Ok(EnginePoll::Pending) => {
+                    driver.register_waker(this.key, cx.waker());
+                    return Poll::Pending;
+                }
+                Err(e) => {
+                    driver.free_key(this.key);
+                    this.key = INVALID_KEY;
+                    return Poll::Ready(Err(e));
+                }
+            }
+        }
+    }
+}
+
+/// Future for [`Connected::read`].
+pub struct Read<'a> {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    buf: &'a mut [u8],
+    slot: Option<u32>,
+    key: usize,
+    submitted: bool,
+}
+
+impl Drop for Read<'_> {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if self.key == INVALID_KEY {
+            driver.free_key(self.key);
+        } else {
+            // Orphan an in-flight read: slot released at CQE time (see
+            // WriteAll::drop).
+            if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+                state.waker = None;
+            }
+        }
+    }
+}
+
+impl Future for Read<'_> {
+    type Output = io::Result<usize>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        if this.submitted {
+            if let Some(res) = driver.take_result(this.key) {
+                return match res {
+                    Ok(n) => {
+                        let n = n as usize;
+                        if n > 0 {
+                            let src = driver
+                                .pool
+                                .slot(this.slot.expect("slot held while reading"));
+                            let dst = this
+                                .buf
+                                .get_mut(..n)
+                                .expect("kernel read within caller buffer");
+                            dst.copy_from_slice(
+                                src.get(..n).expect("kernel read within pool buffer"),
+                            );
+                        }
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        Poll::Ready(Ok(n))
+                    }
+                    Err(e) => {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        Poll::Ready(Err(e))
+                    }
+                };
+            }
+            driver.register_waker(this.key, cx.waker());
+            return Poll::Pending;
+        }
+        let slot = driver
+            .pool
+            .take()
+            .expect("registered buffer pool exhausted");
+        this.slot = Some(slot);
+        if this.buf.len() < driver.pool.buf_size() {
+            driver.pool.release(slot);
+            this.slot = None;
+            return Poll::Ready(Err(io::Error::other(
+                "read buffer smaller than one registered-buffer chunk; \
+                 v0.1 requires buffers of at least uring_kit::DEFAULT_BUF_SIZE",
+            )));
+        }
+        let key = driver.alloc().expect("in-flight operation table exhausted");
+        this.key = key;
+        driver.stage_slot(key, slot);
+        let token = driver.token(Op::Read, slot, key);
+        match driver.engine.read(token, this.fd, slot) {
+            Ok(EnginePoll::Done(n)) => {
+                let n = n as usize;
+                if n > 0 {
+                    let src = driver.pool.slot(slot);
+                    let dst = this
+                        .buf
+                        .get_mut(..n)
+                        .expect("inline read within caller buffer");
+                    dst.copy_from_slice(src.get(..n).expect("inline read within pool buffer"));
+                }
+                driver.free_key(key);
+                this.key = INVALID_KEY;
+                Poll::Ready(Ok(n))
+            }
+            Ok(EnginePoll::Pending) => {
+                this.submitted = true;
+                driver.register_waker(key, cx.waker());
+                Poll::Pending
+            }
+            Err(e) => {
+                driver.free_key(key);
+                this.key = INVALID_KEY;
+                Poll::Ready(Err(e))
+            }
+        }
+    }
+}
+
+/// Future for [`Connected::close`].
+pub struct Close {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    key: usize,
+    submitted: bool,
+}
+
+impl Drop for Close {
+    fn drop(&mut self) {
+        if !self.submitted {
+            return;
+        }
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+            state.waker = None;
+        }
+    }
+}
+
+impl Future for Close {
+    type Output = io::Result<()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        if !this.submitted {
+            let key = driver.alloc().expect("in-flight operation table exhausted");
+            this.key = key;
+            let token = driver.token(Op::Close, 0, key);
+            match driver.engine.close(token, this.fd) {
+                Ok(EnginePoll::Done(_)) => {
+                    driver.free_key(key);
+                    this.key = INVALID_KEY;
+                    return Poll::Ready(Ok(()));
+                }
+                Ok(EnginePoll::Pending) => {
+                    this.submitted = true;
+                    driver.register_waker(key, cx.waker());
+                    return Poll::Pending;
+                }
+                Err(e) => {
+                    driver.free_key(key);
+                    this.key = INVALID_KEY;
+                    return Poll::Ready(Err(e));
+                }
+            }
+        }
+        if let Some(res) = driver.take_result(this.key) {
+            driver.free_key(this.key);
+            this.key = INVALID_KEY;
+            return match res {
+                Ok(_) => Poll::Ready(Ok(())),
+                Err(e) => Poll::Ready(Err(e)),
+            };
+        }
+        driver.register_waker(this.key, cx.waker());
+        Poll::Pending
+    }
+}

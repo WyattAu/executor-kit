@@ -1,0 +1,36 @@
+# WyattAu engineering standards — Tier A (concurrency/latency-critical).
+# Executor posture: `unsafe_code` forbidden in both crates (FFI boundary
+# lives in uring-kit); all other Tier-A lints (unwrap/panic/indexing,
+# missing_docs) denied exactly as the estate default. Loom/miri jobs land
+# with M3 (zero-alloc intrusive tasks) per PLAN.md.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    uses: WyattAu/engineering-standards/.github/workflows/rust-kit.yml@6d9ec87f34429c954121e5895fe8691ecca83cf8
+    with:
+      tier: a
+      all-features: true
+      loom: false # M3: loom job lands with the zero-alloc task model
+      wasm: false # M2: exec-core wasm lane (drivers are Linux-only)
+      miri: false # M3: pure-logic miri pass lands with M3
+    secrets: inherit
+
+  bench-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Criterion smoke (sanity, not a gate)
+        run: cargo bench -- --test

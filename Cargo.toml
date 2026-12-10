@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/exec-core", "crates/exec-driver"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/WyattAu/executor-kit"
+
+[workspace.dependencies]
+uring-kit = "0.1.6"
+
+# ---------------------------------------------------------------------------
+# Release profile canon (OMNI-CORE): lto=thin, codegen-units=1, strip=true;
+# dev opt-level=1; bench debug=true. Derived repos may tighten, never
+# silently diverge.
+# ---------------------------------------------------------------------------
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.bench]
+debug = true

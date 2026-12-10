@@ -1,0 +1,26 @@
+[package]
+name = "exec-driver"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "IO driver backends for exec-core: io_uring over the uring-kit estate substrate."
+keywords = ["io-uring", "async", "runtime", "linux"]
+categories = ["asynchronous", "os::linux-apis"]
+
+[dependencies]
+exec-core = { path = "../exec-core", version = "0.1.0" }
+uring-kit.workspace = true
+
+# Same posture as exec-core: the FFI boundary lives one layer down in
+# uring-kit; this crate is pure safe code over its `Engine` trait.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+expect_used = "allow"

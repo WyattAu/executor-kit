@@ -1,0 +1,218 @@
+//! # exec-core
+//!
+//! Completion-first executor core: a single-threaded task scheduler with
+//! remote spawn, waker plumbing, and `block_on`. No IO, no unsafe — the
+//! IO half lives in driver crates (`exec-driver` for io_uring over the
+//! estate's `uring-kit` substrate).
+//!
+//! Design lane (ADR-0001): thread-per-core, completion-first. Tasks run
+//! on the thread that owns the executor; cross-thread work enters
+//! through [`Executor::handle`] and surfaces as remote spawn. The
+//! safe-v0.1 task representation (`Arc<Task>` + mutex-guarded future) is
+//! correct-first; the zero-alloc intrusive design is milestone M3.
+//!
+//! ```no_run
+//! use exec_core::{Executor, yield_now};
+//!
+//! let mut ex = Executor::new();
+//! ex.spawn(async { for _ in 0..8 { yield_now().await; } });
+//! ex.block_on(async { for _ in 0..4 { yield_now().await; } });
+//! ```
+
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+pub use driver::Driver;
+pub mod driver;
+pub mod sync;
+mod task;
+
+pub use sync::Notify;
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use task::{MainWake, Shared, Task, TaskFuture};
+
+/// Idle cadence when a driver is installed: kernel completions surface
+/// only through `poll_once`, so the driving thread ticks the driver at
+/// this interval while the ready queues are empty. The driver's blocking
+/// wait does the real sleeping; the tick bounds wake latency.
+pub const IDLE_TICK: Duration = Duration::from_millis(10);
+
+thread_local! {
+    /// Waker of the task currently being polled on this thread, set by
+    /// `drive` around each poll so `yield_now` can self-wake. `None`
+    /// outside polls.
+    static CURRENT_WAKER: std::cell::RefCell<Option<Waker>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Single-threaded executor. Tasks spawn locally; the [`Handle`] spawns
+/// from other threads. `block_on` runs the driving loop: poll main,
+/// drain ready tasks, drive the installed [`Driver`] (or park) when idle.
+pub struct Executor {
+    shared: Arc<Shared>,
+    driver: Option<Arc<Mutex<dyn Driver>>>,
+}
+
+impl Default for Executor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Executor {
+    /// Creates an executor with no driver (pure core; park when idle).
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            shared: Shared::new(),
+            driver: None,
+        }
+    }
+
+    /// Creates an executor whose idle loop drives `driver`.
+    #[must_use]
+    pub fn with_driver(driver: Arc<Mutex<dyn Driver>>) -> Self {
+        Self {
+            shared: Shared::new(),
+            driver: Some(driver),
+        }
+    }
+
+    /// A cloneable handle for spawning tasks from other threads.
+    #[must_use]
+    pub fn handle(&self) -> Handle {
+        Handle {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Queues a task on this thread's ready queue.
+    pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
+        let fut: TaskFuture = Box::pin(fut);
+        self.shared
+            .push_local(Task::new(fut, Arc::clone(&self.shared)));
+    }
+
+    /// Runs `fut` to completion, driving spawned tasks and the installed
+    /// driver meanwhile. Returns when *main* is done (tokio `block_on`
+    /// semantics): tasks still pending at that point are dropped with
+    /// the executor.
+    pub fn block_on<F: Future>(&mut self, fut: F) -> F::Output {
+        let mut main = Box::pin(fut);
+        let main_waker = Waker::from(Arc::new(MainWake {
+            shared: Arc::clone(&self.shared),
+        }));
+
+        loop {
+            // Re-poll main: on entry and after any wake signaled through
+            // the gate. `CURRENT_WAKER` is set so main may `yield_now`.
+            let out = {
+                CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(main_waker.clone()));
+                let mut cx = Context::from_waker(&main_waker);
+                let out = main.as_mut().poll(&mut cx);
+                CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
+                out
+            };
+            if let Poll::Ready(out) = out {
+                return out;
+            }
+
+            self.drive();
+            self.idle();
+            self.drive();
+            // Loop re-polls main; if nothing signaled, the next round is
+            // a cheap gate/tick pass.
+        }
+    }
+
+    /// Drains the ready queues: polls each runnable task once (to
+    /// `Pending` or completion). Tasks woken mid-drain are picked up by
+    /// the next `drive()` round.
+    fn drive(&self) {
+        loop {
+            let Some(task) = self.shared.pop_work() else {
+                return;
+            };
+            let waker = Waker::from(Arc::clone(&task));
+            CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
+            let mut cx = Context::from_waker(&waker);
+            let mut guard = task.fut.lock().expect("task future mutex poisoned");
+            if let Some(fut) = guard.as_mut() {
+                if fut.as_mut().poll(&mut cx).is_ready() {
+                    *guard = None;
+                }
+            }
+            drop(guard);
+            CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+
+    /// One idle pass: drive the backend (ticked), or park on the gate
+    /// when no driver is installed (all wakes then arrive through
+    /// task/remote signals).
+    fn idle(&mut self) {
+        match &self.driver {
+            Some(driver) => {
+                let mut driver = driver.lock().expect("driver mutex poisoned");
+                driver
+                    .poll_once(Some(IDLE_TICK))
+                    .expect("driver event-loop failure is unrecoverable (Driver contract)");
+            }
+            None => self.shared.park_until_work(),
+        }
+    }
+}
+
+/// Cloneable handle for spawning tasks from other threads; wakes the
+/// executor's idle gate so a parked driving thread picks the work up.
+#[derive(Clone)]
+pub struct Handle {
+    shared: Arc<Shared>,
+}
+
+impl Handle {
+    /// Queues a task from any thread. (All task futures are `Send` in
+    /// v0.1, which is what makes this sound.)
+    pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
+        let fut: TaskFuture = Box::pin(fut);
+        self.shared
+            .push_remote(Task::new(fut, Arc::clone(&self.shared)));
+    }
+}
+
+/// Yields once: re-queues the current task for its next poll.
+///
+/// # Panics
+/// Never panics; outside an executor poll (no current waker) the yield
+/// is a no-op that resolves on the next poll.
+pub fn yield_now() -> YieldNow {
+    YieldNow { yielded: false }
+}
+
+/// Future returned by [`yield_now`].
+pub struct YieldNow {
+    yielded: bool,
+}
+
+impl Future for YieldNow {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        if this.yielded {
+            return Poll::Ready(());
+        }
+        this.yielded = true;
+        let current = CURRENT_WAKER.with(|slot| slot.borrow().clone());
+        if let Some(waker) = current {
+            waker.wake_by_ref();
+        }
+        Poll::Pending
+    }
+}
