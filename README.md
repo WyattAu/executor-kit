@@ -58,6 +58,7 @@ v0.1.0 skeleton (PLAN.md tracks milestones):
 - `ARCHITECTURE.md` — why this exists and how the layers split
 - `docs/adr/0001-estate-runtime-lane.md` — the build-vs-adopt decision
 - `docs/comparison.md` — verified competitor matrix (Rust + Go + C++ frames)
+- `docs/roadmap.md` — gap-driven sprint plan (22 gaps, 8 sprints)
 - `PLAN.md` — milestone ledger (resumable)
 - `REQUIREMENTS.md` — acceptance criteria per milestone
 
