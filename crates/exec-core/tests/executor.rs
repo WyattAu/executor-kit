@@ -86,12 +86,9 @@ fn notify_before_wait_is_immediately_ready() {
     let notify = Notify::new();
     notify.notify();
     let mut fut = notify.notified();
-    match std::pin::Pin::new(&mut fut)
-        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
-    {
-        std::task::Poll::Ready(()) => {}
-        std::task::Poll::Pending => panic!("expected immediate readiness"),
-    }
+    let out = std::pin::Pin::new(&mut fut)
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+    assert!(matches!(out, std::task::Poll::Ready(())));
 }
 
 #[test]
