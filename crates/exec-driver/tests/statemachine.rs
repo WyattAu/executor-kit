@@ -24,7 +24,11 @@ use uring_kit::{BufferPool, Cqe, Engine};
 use uring_kit::Poll as EnginePoll;
 
 type ScriptQ<T> = Arc<Mutex<VecDeque<T>>>;
-type ScriptedCqes = ScriptQ<(usize, io::Result<u32>)>;
+type ScriptedCqes = ScriptQ<(u8, usize, io::Result<u32>)>;
+
+/// Op tags for scripted CQEs.
+const CQE_ACCEPT: u8 = 1;
+const CQE_READ: u8 = 2;
 
 fn pop_opt<T>(q: &ScriptQ<T>) -> Option<T> {
     q.lock().expect("script queue poisoned").pop_front()
@@ -43,6 +47,7 @@ struct MockEngine {
     read_scripts: ScriptQ<io::Result<EnginePoll>>,
     write_scripts: ScriptQ<io::Result<EnginePoll>>,
     close_scripts: ScriptQ<io::Result<EnginePoll>>,
+    accept_scripts: ScriptQ<Option<(RawFd, SocketAddr)>>,
     cqes: ScriptedCqes,
     next_fd: RawFd,
 }
@@ -57,6 +62,7 @@ impl MockEngine {
             read_scripts: q(),
             write_scripts: q(),
             close_scripts: q(),
+            accept_scripts: q(),
             cqes: q(),
             next_fd: 42,
         }
@@ -151,7 +157,7 @@ impl Engine for MockEngine {
     }
 
     fn accept(&mut self, _lfd: RawFd, _ltoken: Token) -> io::Result<Option<(RawFd, SocketAddr)>> {
-        Ok(None)
+        Ok(pop_opt(&self.accept_scripts).flatten())
     }
 
     fn splice_pump(&mut self, _a: Token, _afd: RawFd, _b: Token, _bfd: RawFd) -> io::Result<()> {
@@ -162,9 +168,14 @@ impl Engine for MockEngine {
 
     fn poll(&mut self, _timeout: Option<Duration>, out: &mut Vec<Cqe>) -> io::Result<()> {
         let mut scripted = self.cqes.lock().expect("script cqes poisoned");
-        while let Some((gen, res)) = scripted.pop_front() {
+        while let Some((tag, gen, res)) = scripted.pop_front() {
+            let op = if tag == CQE_ACCEPT {
+                Op::Accept
+            } else {
+                Op::Read
+            };
             out.push(Cqe {
-                token: Token::new(Op::Read, 0, gen as u32, 0),
+                token: Token::new(op, 0, gen as u32, 0),
                 result: res,
             });
         }
@@ -186,7 +197,13 @@ fn driver_with(mock: MockEngine) -> (Arc<Mutex<UringDriver>>, ScriptedCqes) {
 fn push_cqe(cqes: &ScriptedCqes, gen: usize, res: io::Result<u32>) {
     cqes.lock()
         .expect("script cqes poisoned")
-        .push_back((gen, res));
+        .push_back((CQE_READ, gen, res));
+}
+
+fn push_accept(cqes: &ScriptedCqes, gen: usize, res: io::Result<u32>) {
+    cqes.lock()
+        .expect("script cqes poisoned")
+        .push_back((CQE_ACCEPT, gen, res));
 }
 
 fn no_waker() -> Context<'static> {
@@ -743,4 +760,90 @@ fn close_drop_after_pending_orphans() {
     push_cqe(&cqes, 0, Ok(0));
     dispatch(&driver);
     dispatch(&driver);
+}
+
+#[test]
+fn listener_accept_pending_then_cqe() {
+    let mock = MockEngine::new();
+    mock.accept_scripts.lock().expect("q").push_back(None);
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    let mut accept = listener.accept();
+    assert!(poll_fut(&mut accept).is_pending());
+    // The listener owns slab key 0; the CQE routes by generation.
+    push_accept(&cqes, 0, Ok(51));
+    dispatch(&driver);
+    let conn = ready(poll_fut(&mut accept), "accept completed").expect("accept ok");
+    assert_eq!(conn.fd(), 51);
+}
+
+#[test]
+fn listener_accept_inline() {
+    let mock = MockEngine::new();
+    mock.accept_scripts
+        .lock()
+        .expect("q")
+        .push_back(Some((52, "127.0.0.1:9".parse().expect("addr"))));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver);
+
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    let mut accept = listener.accept();
+    let conn = ready(poll_fut(&mut accept), "accept completed").expect("accept ok");
+    assert_eq!(conn.fd(), 52);
+}
+
+#[test]
+fn accept_drop_keeps_listener_key_usable() {
+    let mock = MockEngine::new();
+    mock.accept_scripts.lock().expect("q").push_back(None);
+    mock.accept_scripts.lock().expect("q").push_back(None);
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    let mut first = listener.accept();
+    assert!(poll_fut(&mut first).is_pending());
+    drop(first); // orphans only the waker
+    push_accept(&cqes, 0, Ok(53));
+    dispatch(&driver); // CQE stores the result, no waker to wake
+
+    // The listener key is intact: the next accept picks up the
+    // connection the orphaned CQE accepted (nothing is lost).
+    let mut second = listener.accept();
+    let conn = ready(poll_fut(&mut second), "accept completed").expect("accept ok");
+    assert_eq!(conn.fd(), 53);
+
+    // And it keeps working for the next connection.
+    let mut third = listener.accept();
+    assert!(poll_fut(&mut third).is_pending());
+    push_accept(&cqes, 0, Ok(54));
+    dispatch(&driver);
+    let conn = ready(poll_fut(&mut third), "accept completed").expect("accept ok");
+    assert_eq!(conn.fd(), 54);
+}
+
+#[test]
+fn listener_drop_retires_fd() {
+    let mock = MockEngine::new();
+    mock.close_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(0)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    drop(listener); // queues a fire-and-forget close
+    dispatch(&driver); // consumes its CQE
 }

@@ -42,7 +42,7 @@
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, IntoRawFd, RawFd};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
@@ -211,6 +211,10 @@ impl Driver for UringDriver {
         // drain-into-new-Vec allocation.
         while let Some(cqe) = self.cqes.pop() {
             let key = usize::try_from(cqe.token.generation()).expect("generation fits in usize");
+            // Listener entries are owned by the Listener for its whole
+            // lifetime (the engine re-arms accepts with the same token):
+            // an orphaned accept CQE must never free them.
+            let listener_op = cqe.token.op() == Op::Accept;
             let mut wake_now = None;
             let mut orphan = false;
             if let Some(Some(state)) = self.ops.get_mut(key) {
@@ -220,7 +224,7 @@ impl Driver for UringDriver {
                     None => orphan = true,
                 }
             }
-            if orphan {
+            if orphan && !listener_op {
                 // Submission outlived its future: release its resources.
                 self.free_key(key);
             }
@@ -264,6 +268,35 @@ impl DriverHandle {
             fd: -1,
             key: INVALID_KEY,
             submitted: false,
+        })
+    }
+
+    /// Binds a TCP listener on `addr` and registers it with the ring.
+    /// The returned [`Listener`] accepts connections; dropping it retires
+    /// the listener (fire-and-forget close, like [`Connected`]).
+    ///
+    /// # Errors
+    /// Bind/listen failure, or ring registration failure.
+    pub fn bind(&self, addr: SocketAddr) -> io::Result<Listener> {
+        let std_listener = uring_kit::tcp_listener(addr, false, 1024)?;
+        let fd = std_listener.as_raw_fd();
+        let key;
+        {
+            let mut driver = self.0.lock().expect("driver mutex poisoned");
+            key = driver.alloc().expect("in-flight operation table exhausted");
+            let token = driver.token(Op::Accept, 0, key);
+            if let Err(e) = driver.engine.add_listener(fd, token) {
+                driver.free_key(key);
+                // std_listener drops here: the fd is closed exactly once.
+                return Err(e);
+            }
+        }
+        // Registration succeeded: the ring path owns the fd now.
+        let _transferred = std_listener.into_raw_fd();
+        Ok(Listener {
+            driver: Arc::clone(&self.0),
+            fd,
+            key,
         })
     }
 }
@@ -712,5 +745,114 @@ impl Future for Close {
         }
         driver.register_waker(this.key, cx.waker());
         Poll::Pending
+    }
+}
+
+/// A bound TCP listener registered with the ring. Accept connections
+/// with [`Listener::accept`]; dropping retires the listener.
+pub struct Listener {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    key: usize,
+}
+
+impl std::fmt::Debug for Listener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Listener").field("fd", &self.fd).finish()
+    }
+}
+
+impl Listener {
+    /// The kernel file descriptor.
+    #[must_use]
+    pub fn fd(&self) -> RawFd {
+        self.fd
+    }
+
+    /// Waits for the next connection. v0.1 contract: one outstanding
+    /// accept per listener (the slab entry is shared and re-armed by the
+    /// engine after each completion).
+    pub fn accept(&self) -> Accept {
+        Accept {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            key: self.key,
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        driver.engine.remove(self.fd);
+        if let Some(key) = driver.alloc() {
+            let token = driver.token(Op::Close, 0, key);
+            let _ = driver.engine.close(token, self.fd);
+        }
+        driver.free_key(self.key);
+    }
+}
+
+/// Future for [`Listener::accept`]: resolves to the accepted
+/// [`Connected`] socket.
+pub struct Accept {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    key: usize,
+}
+
+impl std::fmt::Debug for Accept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Accept").field("fd", &self.fd).finish()
+    }
+}
+
+impl Drop for Accept {
+    fn drop(&mut self) {
+        // Orphan, never free: the slab entry belongs to the listener and
+        // the engine keeps the accept SQE armed. The CQE path clears it.
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+            state.waker = None;
+        }
+    }
+}
+
+impl Future for Accept {
+    type Output = io::Result<Connected>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        if let Some(res) = driver.take_result(this.key) {
+            return match res {
+                Ok(fd) => {
+                    let fd = fd as RawFd;
+                    let _peer = driver.engine.take_accepted(fd);
+                    Poll::Ready(Ok(Connected {
+                        fd,
+                        driver: Arc::clone(&this.driver),
+                        closing: false,
+                    }))
+                }
+                Err(e) => Poll::Ready(Err(e)),
+            };
+        }
+        let token = driver.token(Op::Accept, 0, this.key);
+        match driver.engine.accept(this.fd, token) {
+            Ok(Some((fd, _addr))) => {
+                let _peer = driver.engine.take_accepted(fd);
+                Poll::Ready(Ok(Connected {
+                    fd,
+                    driver: Arc::clone(&this.driver),
+                    closing: false,
+                }))
+            }
+            Ok(None) => {
+                driver.register_waker(this.key, cx.waker());
+                Poll::Pending
+            }
+            Err(e) => Poll::Ready(Err(e)),
+        }
     }
 }

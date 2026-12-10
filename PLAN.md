@@ -8,7 +8,9 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M0 | Scaffold + core executor + uring loopback | done | CI run 48526604993 success (all jobs): 31 tests, clippy/fmt/deny/semver/coverage green |
 | M0.1 | close-path EBADF fix + echo green | done | `Connected::close(self)` dropped `self` at method end → Drop fired a SECOND close; fixed with `closing` flag; echo test green |
 | M0.2 | fmt + clippy + commit + push + estate.yml registration | done | github.com/WyattAu/executor-kit live; estate.yml c54ac7f; CI green on 7789208 |
-| M1 | Lifecycle hardening | todo | real cancellation (cancelled-op retention until CQE), chunked small-buffer reads, timer wheel, spawn-local (non-Send) futures |
+| M1a | Server basics: bind/accept | done | DriverHandle::bind + Listener/Accept over Engine::add_listener/accept; listener entry persists across orphaned CQEs (bug caught by test); 24 driver tests |
+| M1b | Cancellation (IORING_OP_ASYNC_CANCEL) | blocked | uring-kit Engine has no cancel method; needs an upstream uring-kit addition first |
+| M1c | Timers + spawn_blocking + owned-local tasks | todo | roadmap S2 |
 | M2 | Ecosystem seams | todo | tokio sidecar compat adapter; wasm lane for exec-core (`wasm-bindgen-futures` target check in CI); compio-driver backstop evaluation behind `Driver` |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
 | M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |
