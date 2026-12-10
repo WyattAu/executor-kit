@@ -98,7 +98,6 @@ impl Shared {
         gate.any_work = false;
         gate.main_woken = false;
     }
-
 }
 
 /// A scheduled task: boxed future plus its shared queue handle.
