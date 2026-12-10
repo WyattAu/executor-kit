@@ -5,9 +5,9 @@ Status: `todo` / `doing` / `done` / `blocked`.
 
 | ID | Milestone | Status | Evidence / notes |
 |---|---|---|---|
-| M0 | Scaffold + core executor + uring loopback | **doing** | repo scaffolded; exec-core tests 3/3 green |
-| M0.1 | close-path EBADF fix + echo green | **doing** | ROOT CAUSE FOUND: `Connected::close(self)` moved fields but dropped `self` at method end → `Drop` fired a SECOND fire-and-forget close; first close retired the fd, second CQE = EBADF. Fixed with `closing` flag; test rerun pending |
-| M0.2 | fmt + clippy + commit + push + estate.yml registration | **doing** | pushed to github.com/WyattAu/executor-kit (19fe401, root 32b3ce2); estate.yml pushed c54ac7f; GitHub CI tier-a running; hosting01 verification offloaded (local box saturated by unrelated miri/dbc jobs) |
+| M0 | Scaffold + core executor + uring loopback | done | CI run 48526604993 success (all jobs): 31 tests, clippy/fmt/deny/semver/coverage green |
+| M0.1 | close-path EBADF fix + echo green | done | `Connected::close(self)` dropped `self` at method end → Drop fired a SECOND close; fixed with `closing` flag; echo test green |
+| M0.2 | fmt + clippy + commit + push + estate.yml registration | done | github.com/WyattAu/executor-kit live; estate.yml c54ac7f; CI green on 7789208 |
 | M1 | Lifecycle hardening | todo | real cancellation (cancelled-op retention until CQE), chunked small-buffer reads, timer wheel, spawn-local (non-Send) futures |
 | M2 | Ecosystem seams | todo | tokio sidecar compat adapter; wasm lane for exec-core (`wasm-bindgen-futures` target check in CI); compio-driver backstop evaluation behind `Driver` |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
@@ -26,7 +26,6 @@ Status: `todo` / `doing` / `done` / `blocked`.
 
 ## Resume block
 
-Next action: confirm workspace tests green (background run), then M0.2:
-cargo fmt + clippy -D warnings, commit, `gh repo create WyattAu/executor-kit
---source . --push`, push engineering-standards estate.yml, run
-estate-audit if available.
+M0 complete (CI green 2026-12-10). Next: S1 of docs/roadmap.md (server
+basics: bind/accept over uring-kit's Engine::add_listener + accept,
+cancellation via IORING_OP_ASYNC_CANCEL with buffer retention).
