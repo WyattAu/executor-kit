@@ -303,6 +303,29 @@ impl DriverHandle {
         Self(driver)
     }
 
+    /// In-flight operations (slab occupancy): ops submitted and not yet
+    /// completed/consumed.
+    #[must_use]
+    pub fn inflight_ops(&self) -> usize {
+        self.0
+            .lock()
+            .expect("driver mutex poisoned")
+            .ops
+            .iter()
+            .filter(|s| s.is_some())
+            .count()
+    }
+
+    /// Free registered-buffer slots (pool pressure gauge).
+    #[must_use]
+    pub fn pool_free_slots(&self) -> usize {
+        self.0
+            .lock()
+            .expect("driver mutex poisoned")
+            .pool
+            .free_slots()
+    }
+
     /// The wrapped driver for [`exec_core::Executor::with_driver`].
     #[must_use]
     pub fn driver(&self) -> Arc<Mutex<dyn Driver>> {

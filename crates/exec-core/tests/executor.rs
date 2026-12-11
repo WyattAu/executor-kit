@@ -128,3 +128,22 @@ fn builder_configures_idle_tick() {
     assert_eq!(out, 5);
     assert_eq!(ex.idle_tick(), Duration::from_millis(1));
 }
+
+#[test]
+fn metrics_track_task_lifecycle() {
+    let mut ex = Executor::new();
+    for _ in 0..3 {
+        ex.spawn(async {
+            yield_now().await;
+        });
+    }
+    ex.block_on(async {
+        yield_now().await;
+    });
+    let m = ex.metrics();
+    assert_eq!(m.tasks_spawned, 3);
+    assert_eq!(m.tasks_completed, 3);
+    assert!(m.polls >= 6, "3 tasks x 2 polls at least: {m:?}");
+    assert!(m.wakes >= 3, "{m:?}");
+    assert_eq!(m.remote_spawns, 0);
+}

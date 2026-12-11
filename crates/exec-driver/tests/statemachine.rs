@@ -847,3 +847,28 @@ fn listener_drop_retires_fd() {
     drop(listener); // queues a fire-and-forget close
     dispatch(&driver); // consumes its CQE
 }
+
+#[test]
+fn driver_gauges_track_inflight_and_pool() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Pending)));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let free_before = handle.pool_free_slots();
+    assert_eq!(handle.inflight_ops(), 0);
+    let mut connect = handle
+        .connect("127.0.0.1:9".parse().expect("addr"))
+        .expect("submit");
+    assert!(poll_connect(&mut connect).is_pending());
+    assert_eq!(handle.inflight_ops(), 1);
+    push_cqe(&cqes, 0, Ok(0));
+    dispatch(&driver);
+    let conn = ready(poll_connect(&mut connect), "connect completed").expect("connect ok");
+    assert_eq!(handle.inflight_ops(), 0);
+    assert_eq!(handle.pool_free_slots(), free_before);
+    drop(conn);
+}

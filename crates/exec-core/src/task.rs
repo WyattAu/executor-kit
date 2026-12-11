@@ -23,7 +23,7 @@ use std::cell::UnsafeCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::Wake;
 
@@ -127,11 +127,48 @@ struct GateState {
     main_woken: bool,
 }
 
+/// Snapshot of executor counters (cheap to read, monotonic).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Metrics {
+    /// Tasks created (spawn or remote spawn).
+    pub tasks_spawned: u64,
+    /// Tasks whose future completed or were dropped ready.
+    pub tasks_completed: u64,
+    /// Future polls.
+    pub polls: u64,
+    /// Waker invocations (wake coalescing happens after this count).
+    pub wakes: u64,
+    /// Spawns through [`crate::Handle`] (other threads).
+    pub remote_spawns: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct Counters {
+    pub(crate) spawned: AtomicU64,
+    pub(crate) completed: AtomicU64,
+    pub(crate) polls: AtomicU64,
+    pub(crate) wakes: AtomicU64,
+    pub(crate) remote_spawns: AtomicU64,
+}
+
+impl Counters {
+    pub(crate) fn snapshot(&self) -> Metrics {
+        Metrics {
+            tasks_spawned: self.spawned.load(Ordering::Relaxed),
+            tasks_completed: self.completed.load(Ordering::Relaxed),
+            polls: self.polls.load(Ordering::Relaxed),
+            wakes: self.wakes.load(Ordering::Relaxed),
+            remote_spawns: self.remote_spawns.load(Ordering::Relaxed),
+        }
+    }
+}
+
 /// Shared scheduling state: the ready queue plus the idle gate.
 pub(crate) struct Shared {
     ready: ReadyQueue,
     gate: Mutex<GateState>,
     cvar: Condvar,
+    pub(crate) counters: Counters,
 }
 
 impl Shared {
@@ -143,6 +180,7 @@ impl Shared {
                 main_woken: false,
             }),
             cvar: Condvar::new(),
+            counters: Counters::default(),
         })
     }
 
@@ -217,6 +255,7 @@ impl Task {
 
     /// Queues the initial run.
     pub(crate) fn start(self: &Arc<Self>) {
+        self.shared.counters.spawned.fetch_add(1, Ordering::Relaxed);
         let _ = schedule(&self.state);
         self.shared.push(Arc::clone(self));
     }
@@ -254,6 +293,7 @@ impl Task {
 
 impl Wake for Task {
     fn wake(self: Arc<Self>) {
+        self.shared.counters.wakes.fetch_add(1, Ordering::Relaxed);
         let must_push = schedule(&self.state);
         self.shared.signal_work();
         if must_push {

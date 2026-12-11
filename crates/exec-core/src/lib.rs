@@ -35,6 +35,7 @@ pub use blocking::{BlockingPool, Join};
 #[cfg(feature = "macros")]
 pub use exec_macros::{main, test};
 pub use sync::Notify;
+pub use task::Metrics;
 pub use time::{sleep, timeout, Elapsed, Sleep, Timer};
 
 use std::future::Future;
@@ -109,6 +110,12 @@ impl Executor {
         self.idle_tick
     }
 
+    /// Current executor counter snapshot.
+    #[must_use]
+    pub fn metrics(&self) -> Metrics {
+        self.shared.counters.snapshot()
+    }
+
     /// A cloneable handle for spawning tasks from other threads.
     #[must_use]
     pub fn handle(&self) -> Handle {
@@ -181,8 +188,18 @@ impl Executor {
             time::with_timer(self.timer.clone(), || {
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
                 let mut cx = Context::from_waker(&waker);
-                let _ = task.poll(&mut cx);
+                let out = task.poll(&mut cx);
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
+                self.shared
+                    .counters
+                    .polls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if out.is_ready() {
+                    self.shared
+                        .counters
+                        .completed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             });
             task.end();
         }
@@ -236,6 +253,10 @@ impl Handle {
     /// Queues a task from any thread. (All task futures are `Send` in
     /// v0.1, which is what makes this sound.)
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
+        self.shared
+            .counters
+            .remote_spawns
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let fut: TaskFuture = Box::pin(fut);
         Task::new(fut, Arc::clone(&self.shared)).start();
     }
