@@ -10,7 +10,19 @@ keywords = ["tls", "async", "runtime", "rustls"]
 categories = ["asynchronous", "cryptography"]
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# Core only: the crypto provider is a target/platform choice.
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+
+# ring is the native provider; it has no wasm32-unknown-unknown support.
+# On wasm the consumer installs a pure-Rust provider (e.g. rustls-pure)
+# via rustls::crypto::CryptoProvider::install_default.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+
+# Browser wasm has no std clock: pki-types' `web` feature (web-time) is
+# the documented source for UnixTime::now there. WASI keeps std.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+rustls-pki-types = { version = "1", features = ["web"] }
 
 [dev-dependencies]
 rustls-pki-types = "1"
