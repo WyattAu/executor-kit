@@ -1,10 +1,9 @@
 # wasm compatibility matrix
 
-**Verdict**: every crate except `exec-driver` builds for both
+**Verdict**: every crate in the runtime workspace builds for both
 `wasm32-unknown-unknown` (browser) and `wasm32-wasip1` (WASI) as of
-2026-12-11. `exec-driver` is Linux-by-declaration (io_uring) and is
-excluded. "Builds" is not "usable": usability per crate is stated below,
-and only the protocol crates are fully usable in a browser.
+2026-12-11. "Builds" is not "usable": usability per crate is stated
+below, and only the protocol crates are fully usable in a browser.
 
 Verified with `cargo check --target {wasm32-unknown-unknown,
 wasm32-wasip1}` on the current trees; native suites stay the runtime
@@ -13,7 +12,7 @@ proof.
 | Crate | Repo | Browser wasm | WASI | Usable there? | Why |
 |---|---|---|---|---|---|
 | exec-core | executor-kit | builds (CI) | builds (CI) | yes, executor-only | no IO; parking and threads are target-gated away (idle yields to the host); timers unsupported on browser wasm (`Instant` absent), WASI has a clock but the wasm idle path is conservative |
-| exec-driver | executor-kit | does not build | does not build | no, by declaration | io_uring is Linux-only |
+| exec-driver | executor-kit | builds (CI) | builds (CI) | file IO on WASI only | split: native io_uring module vs wasm module; browser wasm has no fds and WASI preview1 has no connect/bind, so the wasm lane is `WasiFile` (stable seek + read/write) and no sockets |
 | exec-tls | executor-kit | builds (CI) | builds (CI) | with a pure-Rust provider | ring is native-only (`cfg(not(wasm))`); on wasm the consumer installs a provider (e.g. `rustls-pure`) and browser wasm needs `rustls-pki-types/web` (already wired) |
 | exec-compat | executor-kit | builds (CI) | builds (CI) | no | tokio's runtime has no meaningful wasm behavior; the crate hosts tokio *on native* |
 | exec-macros | executor-kit | n/a (proc macro) | n/a | yes, indirectly | runs on the host at compile time; output supports whatever `exec_core` supports |
@@ -29,6 +28,8 @@ proof.
   consumer chooses the wasm provider at runtime.
 - `exec-core`: `park`/threads are compiled out on wasm (yield-to-host idle);
   the blocking pool runs work inline; the timer wheel stays native.
+- `exec-driver`: the uring substrate is a non-wasm target dependency; the
+  wasm build ships the WASI file lane instead (no sockets to fake).
 - `http-kit`, `sql-kit`, `mcp-kit-core`: no changes were needed; they were
   already wasm-clean (zero or minimal dependencies).
 

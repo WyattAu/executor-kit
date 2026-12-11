@@ -46,7 +46,7 @@ jobs:
         run: cargo bench -- --test
 
   wasm-core:
-    name: wasm (exec-core, exec-tls, exec-compat)
+    name: wasm (exec-core, exec-tls, exec-driver, exec-compat)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,9 +54,11 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: browser wasm (drivers are Linux-only; TLS uses a consumer-installed pure provider)
-        run: cargo check -p exec-core -p exec-tls -p exec-compat --target wasm32-unknown-unknown
-      - name: WASI wasm
+      - name: browser wasm (no kernel sockets there; exec-driver exposes none)
+        run: cargo check -p exec-core -p exec-tls -p exec-driver -p exec-compat --target wasm32-unknown-unknown
+      - name: pure-Rust TLS provider (wasm-only feature)
+        run: cargo check -p exec-tls --features wasm-provider --target wasm32-unknown-unknown
+      - name: WASI wasm (exec-driver: WASI file IO lane)
         run: |
           rustup target add wasm32-wasip1
-          cargo check -p exec-core -p exec-tls -p exec-compat --target wasm32-wasip1
+          cargo check -p exec-core -p exec-tls -p exec-driver -p exec-compat --target wasm32-wasip1

@@ -23,6 +23,16 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+/// Installs the pure-Rust provider (`rustls-pure`, TLS 1.3) as the
+/// process default. Call once before creating TLS streams on wasm.
+///
+/// # Errors
+/// Returns the already-installed provider if one exists.
+#[cfg(all(feature = "wasm-provider", target_family = "wasm"))]
+pub fn install_wasm_provider() -> Result<(), std::sync::Arc<rustls::crypto::CryptoProvider>> {
+    rustls::crypto::CryptoProvider::install_default(rustls_pure::provider())
+}
+
 use std::io;
 use std::sync::Arc;
 
