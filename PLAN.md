@@ -35,18 +35,14 @@ Status: `todo` / `doing` / `done` / `blocked`.
   future. Fix: `closing` flag on `Connected`; Drop yields to the Close
   future. Regression covered by R-M0-4/R-M0-6.
 
-## Push block (2026-12-11)
+## Push block (2026-12-11) - RESOLVED
 
-GitHub credentials in this session now resolve to account `pepwiki`,
-which lacks write access to WyattAu repos (403; SSH has no authorized
-key). Committed locally and NOT pushed:
+The keyring briefly resolved to the wrong GitHub account; switching
+restored access. All work is pushed:
 
-- uring-kit: `Engine::read_at/write_at` + UringEngine impl + file_io test
-- executor-kit branch `feat/file-io`: File handle with positional futures
-  (verified green against local uring-kit via a temporary patch)
-
-Unblock: restore credentials with write access (`gh auth login` as the
-owning account), then push both.
+- uring-kit: `844cb40` (MioEngine), `1d5d736` (read_at/write_at)
+- executor-kit: `feat/file-io` branch (File handle; merge after the
+  next uring-kit release carries the positional ops)
 
 ## Resume block
 
