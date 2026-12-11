@@ -24,6 +24,9 @@ jobs:
       loom: false # M3: loom job lands with the zero-alloc task model
       wasm: false # M2: exec-core wasm lane (drivers are Linux-only)
       miri: false # M3: pure-logic miri pass lands with M3
+      # Proc-macro codegen has no runtime logic to cover; its expansion is
+      # tested through the consumer tests (tests/macros.rs).
+      coverage-exclude: exec-macros
     secrets: inherit
 
   loom:

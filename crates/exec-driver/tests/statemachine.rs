@@ -872,3 +872,171 @@ fn driver_gauges_track_inflight_and_pool() {
     assert_eq!(handle.pool_free_slots(), free_before);
     drop(conn);
 }
+
+#[test]
+fn read_owned_inline_done_copies_data() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(2)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let conn = connect_inline(&handle);
+    let mut read = conn.read_owned(vec![0u8; 64]);
+    match poll_fut(&mut read) {
+        Poll::Ready((Ok(2), buf)) => assert_eq!(buf.len(), 64),
+        _ => assert!(false, "expected inline owned read"),
+    }
+}
+
+#[test]
+fn read_owned_cqe_error_and_orphan() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let conn = connect_inline(&handle);
+
+    let mut read = conn.read_owned(vec![0u8; 64]);
+    assert!(poll_fut(&mut read).is_pending());
+    push_cqe(&cqes, 0, Err(io::Error::from_raw_os_error(104)));
+    dispatch(&driver);
+    match poll_fut(&mut read) {
+        Poll::Ready((Err(e), _)) => assert_eq!(e.raw_os_error(), Some(104)),
+        _ => assert!(false, "expected owned read error"),
+    }
+}
+
+#[test]
+fn read_owned_orphan_frees_entry() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let conn = connect_inline(&handle);
+
+    // Orphan path: dropped while pending, CQE frees the entry.
+    let mut read = conn.read_owned(vec![0u8; 64]);
+    assert!(poll_fut(&mut read).is_pending());
+    drop(read);
+    push_cqe(&cqes, 0, Ok(1));
+    dispatch(&driver);
+    dispatch(&driver);
+}
+
+#[test]
+fn read_owned_small_buffer_rejected() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let conn = connect_inline(&handle);
+    let mut read = conn.read_owned(vec![0u8; 8]);
+    match poll_fut(&mut read) {
+        Poll::Ready((Err(e), _)) => assert!(e.to_string().contains("smaller than")),
+        _ => assert!(false, "expected rejection"),
+    }
+}
+
+#[test]
+fn accept_cqe_error_surfaces() {
+    let mock = MockEngine::new();
+    mock.accept_scripts.lock().expect("q").push_back(None);
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    let mut accept = listener.accept();
+    assert!(poll_fut(&mut accept).is_pending());
+    push_accept(&cqes, 0, Err(io::Error::from_raw_os_error(24))); // EMFILE
+    dispatch(&driver);
+    match poll_fut(&mut accept) {
+        Poll::Ready(Err(e)) => assert_eq!(e.raw_os_error(), Some(24)),
+        _ => assert!(false, "expected accept error"),
+    }
+}
+
+#[test]
+fn connect_cqe_unexpected_value_errors() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Pending)));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let mut connect = handle
+        .connect("127.0.0.1:9".parse().expect("addr"))
+        .expect("submit");
+    assert!(poll_connect(&mut connect).is_pending());
+    push_cqe(&cqes, 0, Ok(9)); // nonzero success value: protocol violation
+    dispatch(&driver);
+    let err = ready(poll_connect(&mut connect), "connect resolution").expect_err("must error");
+    assert!(err.to_string().contains("unexpected"));
+}
+
+#[test]
+fn read_inline_error_surfaces() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Err(io::Error::from_raw_os_error(9)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver);
+    let conn = connect_inline(&handle);
+    let mut buf = vec![0u8; 64];
+    let mut read = conn.read(&mut buf);
+    match poll_fut(&mut read) {
+        Poll::Ready(Err(e)) => assert_eq!(e.raw_os_error(), Some(9)),
+        _ => assert!(false, "expected inline read error"),
+    }
+}
+
+#[test]
+fn write_inline_zero_is_error() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.write_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(0)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver);
+    let conn = connect_inline(&handle);
+    let mut write = conn.write_all(b"x");
+    match poll_fut(&mut write) {
+        Poll::Ready(Err(e)) => assert!(e.to_string().contains("zero bytes")),
+        _ => assert!(false, "expected zero-byte write error"),
+    }
+}

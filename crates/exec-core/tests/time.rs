@@ -1,5 +1,6 @@
 //! Timer tests: sleep ordering, wake delivery, timeout semantics.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -88,4 +89,42 @@ fn timeout_is_cancel_safe_for_the_loser() {
     }));
     assert_eq!(out, Err(Elapsed));
     assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[test]
+fn sleep_outside_executor_resolves_after_deadline() {
+    // No executor scope: the fallback self-wakes until the deadline.
+    let mut fut = sleep(Duration::from_millis(1));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::pin::Pin::new(&mut fut).poll(&mut cx).is_pending());
+    std::thread::sleep(Duration::from_millis(3));
+    assert!(std::pin::Pin::new(&mut fut).poll(&mut cx).is_ready());
+}
+
+#[test]
+fn timer_wheel_accessors() {
+    use exec_core::Timer;
+    let timer = Timer::new();
+    assert_eq!(timer.pending(), 0);
+    assert_eq!(timer.time_until_next(std::time::Instant::now()), None);
+    let waker = std::task::Waker::noop();
+    timer.register(
+        std::time::Instant::now() + Duration::from_secs(1),
+        waker.to_owned(),
+    );
+    assert_eq!(timer.pending(), 1);
+    assert!(timer.time_until_next(std::time::Instant::now()).is_some());
+    // Expiring with a far-future `now` wakes and empties.
+    assert_eq!(
+        timer.fire_expired(std::time::Instant::now() + Duration::from_secs(2)),
+        1
+    );
+    assert_eq!(timer.pending(), 0);
+}
+
+#[test]
+fn timeout_zero_elapses_immediately() {
+    let mut ex = Executor::new();
+    let out = ex.block_on(timeout(Duration::ZERO, std::future::pending::<()>()));
+    assert_eq!(out, Err(Elapsed));
 }
