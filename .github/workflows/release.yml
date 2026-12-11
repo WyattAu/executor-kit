@@ -1,0 +1,66 @@
+# Release: tag-triggered, hardened, attested (OMNI-CORE 11, 11c, 11j).
+# No build caches on release paths (11j): caches outlive the run and a
+# poisoned one reaches every later run. Publishers stay unarmed by
+# default: the publish step skips without the token secret.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: tag matches crate versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for toml in crates/*/Cargo.toml; do
+            ver=$(grep -m1 '^version' "$toml" | sed 's/.*"\(.*\)".*/\1/')
+            if [ "$ver" != "$tag" ]; then
+              echo "::error::$toml is $ver but tag is $tag"
+              exit 1
+            fi
+          done
+
+      - name: supply-chain gates
+        run: |
+          cargo install --locked cargo-deny cargo-audit
+          cargo deny check
+          cargo audit
+
+      - name: SBOM (CycloneDX)
+        run: |
+          cargo install --locked cargo-cyclonedx
+          cargo cyclonedx --format json
+
+      - name: attest SBOM
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "crates/*/sbom.json"
+
+      - name: publish (skips when unarmed)
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -n "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            scripts/publish.sh --execute
+          else
+            echo "publisher unarmed (no CARGO_REGISTRY_TOKEN); skipping publish"
+          fi
