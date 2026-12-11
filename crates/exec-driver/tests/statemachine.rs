@@ -1040,3 +1040,12 @@ fn write_inline_zero_is_error() {
         _ => assert!(false, "expected zero-byte write error"),
     }
 }
+
+#[test]
+fn driver_debug_lists_inflight() {
+    let mock = MockEngine::new();
+    let (driver, _cqes) = driver_with(mock);
+    let text = format!("{:?}", driver.lock().expect("driver mutex poisoned"));
+    assert!(text.contains("UringDriver"), "{text}");
+    assert!(text.contains("inflight_ops"), "{text}");
+}

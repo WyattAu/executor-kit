@@ -147,3 +147,53 @@ fn metrics_track_task_lifecycle() {
     assert!(m.wakes >= 3, "{m:?}");
     assert_eq!(m.remote_spawns, 0);
 }
+
+#[test]
+fn builder_installs_driver_and_ticks_it() {
+    use exec_core::{Driver, ExecutorBuilder};
+    use std::sync::Mutex;
+
+    struct Counting {
+        calls: Arc<AtomicUsize>,
+    }
+    impl Driver for Counting {
+        fn poll_once(&mut self, _timeout: Option<Duration>) -> std::io::Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let driver: std::sync::Arc<Mutex<dyn Driver>> = std::sync::Arc::new(Mutex::new(Counting {
+        calls: Arc::clone(&calls),
+    }));
+    let mut ex = ExecutorBuilder::default()
+        .driver(driver)
+        .idle_tick(Duration::from_millis(1))
+        .build();
+    ex.block_on(async { yield_now().await });
+    assert!(calls.load(Ordering::SeqCst) > 0, "driver was not polled");
+}
+
+#[test]
+fn formatting_impls() {
+    let mut ex = Executor::new();
+    let join = ex.spawn_blocking(|| 1);
+    assert_eq!(format!("{join:?}"), "Join");
+    let sleep = exec_core::sleep(Duration::from_millis(1));
+    assert!(format!("{sleep:?}").contains("deadline"));
+    let mut fut = Box::pin(exec_core::timeout(
+        Duration::ZERO,
+        std::future::pending::<()>(),
+    ));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match fut.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(Err(e)) => {
+            assert_eq!(e.to_string(), "deadline elapsed");
+            assert_eq!(format!("{e:?}"), "Elapsed");
+        }
+        _ => assert!(false, "zero timeout must elapse"),
+    }
+    let _ = ex.block_on(join);
+    let _ = Notify::default();
+}
