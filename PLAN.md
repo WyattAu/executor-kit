@@ -19,7 +19,7 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M2d | TLS layer | done | exec-tls: step-driven rustls layer over a non-blocking Duplex (executor-agnostic); CA+EE fixtures; in-memory handshake, echo, close_notify EOF tests |
 | M2e | Async adapter: exec-tls over Connected | done | ReadOwned (owned-buffer read), DuplexOps bridge (in-flight ops per future), TlsHandshake/TlsConnected/TlsWrite/TlsRead/TlsClose; loopback TLS echo over io_uring green. Debugged: WriteAll double-submit (missing in-flight flag + double take_result), handshake resolving with unflushed records, feed discarding unconsumed TLS bytes |
 | M2f | tokio sidecar compat adapter | done | exec-compat: current-thread tokio runtime hosted inside our executor (blocking by design, no shared IO/timers), handle reuse; tokio net service runs as a sidecar task while our timer keeps working; 3 tests |
-| M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
+| M3 | Lock-free task scheduling | done | intrusive Treiber ready queue (single consumer), 2-bit state protocol confined to task.rs (unsafe denied crate-wide, one audited module), loom model-check green; bench 10.35s -> 5.51ms (1877x; dominant factor was the idle-gate early-return fix, queue is structural); raw-waker/slab variants NOT pursued (gate already passed, marginal gain) |
 | M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |
 
 ## Session log

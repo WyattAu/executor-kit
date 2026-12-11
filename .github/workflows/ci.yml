@@ -26,6 +26,16 @@ jobs:
       miri: false # M3: pure-logic miri pass lands with M3
     secrets: inherit
 
+  loom:
+    name: loom (task scheduling protocol)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Loom model-check (no concurrent poll, no lost wake)
+        run: cargo test -p exec-core --features loom --test loom_task
+
   bench-smoke:
     runs-on: ubuntu-latest
     steps:

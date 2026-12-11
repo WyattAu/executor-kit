@@ -19,7 +19,9 @@
 //! ex.block_on(async { for _ in 0..4 { yield_now().await; } });
 //! ```
 
-#![forbid(unsafe_code)]
+// unsafe is denied crate-wide; the audited scheduling module
+// (src/task.rs) carries the single documented exception.
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 pub use driver::Driver;
@@ -115,11 +117,10 @@ impl Executor {
         self.blocking.spawn(f)
     }
 
-    /// Queues a task on this thread's ready queue.
+    /// Queues a task on the ready queue.
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         let fut: TaskFuture = Box::pin(fut);
-        self.shared
-            .push_local(Task::new(fut, Arc::clone(&self.shared)));
+        Task::new(fut, Arc::clone(&self.shared)).start();
     }
 
     /// Runs `fut` to completion, driving spawned tasks and the installed
@@ -154,27 +155,25 @@ impl Executor {
         }
     }
 
-    /// Drains the ready queues: polls each runnable task once (to
-    /// `Pending` or completion). Tasks woken mid-drain are picked up by
-    /// the next `drive()` round.
+    /// Drains the ready queue: polls each runnable task once (to
+    /// `Pending` or completion). Tasks woken mid-drain are rescheduled by
+    /// the task state machine and picked up by the next round.
     fn drive(&self) {
         loop {
             let Some(task) = self.shared.pop_work() else {
                 return;
             };
+            if !task.begin() {
+                continue; // already running elsewhere; its runner reschedules
+            }
             let waker = Waker::from(Arc::clone(&task));
             time::with_timer(self.timer.clone(), || {
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
                 let mut cx = Context::from_waker(&waker);
-                let mut guard = task.fut.lock().expect("task future mutex poisoned");
-                if let Some(fut) = guard.as_mut() {
-                    if fut.as_mut().poll(&mut cx).is_ready() {
-                        *guard = None;
-                    }
-                }
-                drop(guard);
+                let _ = task.poll(&mut cx);
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
             });
+            task.end();
         }
     }
 
@@ -227,8 +226,7 @@ impl Handle {
     /// v0.1, which is what makes this sound.)
     pub fn spawn(&self, fut: impl Future<Output = ()> + Send + 'static) {
         let fut: TaskFuture = Box::pin(fut);
-        self.shared
-            .push_remote(Task::new(fut, Arc::clone(&self.shared)));
+        Task::new(fut, Arc::clone(&self.shared)).start();
     }
 }
 

@@ -5,29 +5,35 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Completion-first executor core: task scheduler, wakers, block_on. No IO, no unsafe — platform-neutral and wasm-ready."
+description = "Completion-first executor core: lock-free task scheduler, wakers, block_on, timers. No IO; platform-neutral and wasm-ready."
 keywords = ["async", "executor", "runtime", "no_std-candidate"]
 categories = ["asynchronous", "concurrency"]
 
 [features]
 default = []
+# Loom model-checking of the scheduling protocol (tests/loom_task.rs).
+loom = []
 
 [dev-dependencies]
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+loom = { version = "0.7", default-features = false }
 
 [[bench]]
 name = "spawn_bench"
 harness = false
 
-# Tier A executor posture (concurrency primitive): unsafe is forbidden —
-# the core is pure scheduling logic. unwrap/panic/indexing denied;
-# `expect` permitted only for documented startup/protocol invariants
-# (same posture as uring-kit, which allows documented expects).
+# Tier A executor posture (concurrency primitive): unsafe is denied
+# crate-wide with one audited exception module (src/task.rs: exclusive
+# future access under the RUNNING bit), each block carrying a SAFETY
+# justification. unwrap/panic/indexing denied; `expect` permitted only
+# for documented startup/protocol invariants (uring-kit posture).
 [lints.rust]
-unsafe_code = "forbid"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "deny"
 
 [lints.clippy]
+undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
 panic = "deny"
 indexing_slicing = "deny"
