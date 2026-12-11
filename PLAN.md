@@ -14,7 +14,7 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M1d | spawn_blocking (bounded pool) | done | exec-core blocking pool (lazy workers, cap 4, shutdown on executor drop); 4 tests |
 | M1e | Owned-local (non-Send) tasks | blocked | std `Wake` requires Send+Sync for `Arc<W>`; a !Send waker needs raw-waker construction (M3, unsafe) |
 | M2a | wasm lane (exec-core) | done | target-gated idle/park/blocking (no parking or threads on wasm; timers unsupported on wasm32-unknown-unknown, documented); `cargo check --target wasm32-unknown-unknown` clean; CI job added |
-| M2b | mio/epoll fallback driver | **doing** | MioEngine landed in uring-kit (844cb40, feature `mio`, tested there). exec-driver hookup is one `from_parts` call but waits for the next uring-kit release (crates.io is 0.1.6, no MioEngine) |
+| M2b | mio/epoll fallback driver | **doing (push blocked)** | MioEngine landed in uring-kit (844cb40, feature `mio`, tested there). exec-driver hookup is one `from_parts` call but waits for the next uring-kit release (crates.io is 0.1.6, no MioEngine) |
 | M2c | compio-driver backstop | done | ADR-0003: defer with explicit triggers (Windows consumer, fs-IO need, polling platform); no bench run (OpCode surface is unsafe-internal; decision is platform-driven) |
 | M2d | TLS layer | done | exec-tls: step-driven rustls layer over a non-blocking Duplex (executor-agnostic); CA+EE fixtures; in-memory handshake, echo, close_notify EOF tests |
 | M2e | Async adapter: exec-tls over Connected | done | ReadOwned (owned-buffer read), DuplexOps bridge (in-flight ops per future), TlsHandshake/TlsConnected/TlsWrite/TlsRead/TlsClose; loopback TLS echo over io_uring green. Debugged: WriteAll double-submit (missing in-flight flag + double take_result), handshake resolving with unflushed records, feed discarding unconsumed TLS bytes |
@@ -34,6 +34,19 @@ Status: `todo` / `doing` / `done` / `blocked`.
   end, firing Drop's fire-and-forget close in parallel with the `Close`
   future. Fix: `closing` flag on `Connected`; Drop yields to the Close
   future. Regression covered by R-M0-4/R-M0-6.
+
+## Push block (2026-12-11)
+
+GitHub credentials in this session now resolve to account `pepwiki`,
+which lacks write access to WyattAu repos (403; SSH has no authorized
+key). Committed locally and NOT pushed:
+
+- uring-kit: `Engine::read_at/write_at` + UringEngine impl + file_io test
+- executor-kit branch `feat/file-io`: File handle with positional futures
+  (verified green against local uring-kit via a temporary patch)
+
+Unblock: restore credentials with write access (`gh auth login` as the
+owning account), then push both.
 
 ## Resume block
 
