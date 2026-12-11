@@ -1,0 +1,27 @@
+[package]
+name = "exec-compat"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tokio interoperability for exec-core: host tokio-ecosystem services beside the estate executor (sidecar, not API replication)."
+keywords = ["tokio", "compat", "async", "runtime"]
+categories = ["asynchronous"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "time"] }
+
+[dev-dependencies]
+exec-core = { path = "../exec-core", version = "0.1.0" }
+tokio = { version = "1", features = ["rt", "time", "net", "io-util", "macros"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+expect_used = "allow"

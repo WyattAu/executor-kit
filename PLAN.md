@@ -18,7 +18,7 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M2c | compio-driver backstop spike | todo | bench our uring backend vs compio-driver on the same op suite; adopt/defer ADR |
 | M2d | TLS layer | done | exec-tls: step-driven rustls layer over a non-blocking Duplex (executor-agnostic); CA+EE fixtures; in-memory handshake, echo, close_notify EOF tests |
 | M2e | Async adapter: exec-tls over Connected | done | ReadOwned (owned-buffer read), DuplexOps bridge (in-flight ops per future), TlsHandshake/TlsConnected/TlsWrite/TlsRead/TlsClose; loopback TLS echo over io_uring green. Debugged: WriteAll double-submit (missing in-flight flag + double take_result), handshake resolving with unflushed records, feed discarding unconsumed TLS bytes |
-| M2f | tokio sidecar compat adapter | todo | roadmap S4 |
+| M2f | tokio sidecar compat adapter | done | exec-compat: current-thread tokio runtime hosted inside our executor (blocking by design, no shared IO/timers), handle reuse; tokio net service runs as a sidecar task while our timer keeps working; 3 tests |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
 | M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |
 
