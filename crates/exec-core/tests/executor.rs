@@ -114,3 +114,17 @@ fn default_executor_runs_main() {
     let mut ex = Executor::default();
     assert_eq!(ex.block_on(async { 7 }), 7);
 }
+
+#[test]
+fn builder_configures_idle_tick() {
+    use exec_core::ExecutorBuilder;
+    let mut ex = ExecutorBuilder::new()
+        .idle_tick(Duration::from_millis(1))
+        .build();
+    let out = ex.block_on(async {
+        yield_now().await;
+        5
+    });
+    assert_eq!(out, 5);
+    assert_eq!(ex.idle_tick(), Duration::from_millis(1));
+}

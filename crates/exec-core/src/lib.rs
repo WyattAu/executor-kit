@@ -67,6 +67,7 @@ pub struct Executor {
     driver: Option<Arc<Mutex<dyn Driver>>>,
     timer: Timer,
     blocking: BlockingPool,
+    idle_tick: Duration,
 }
 
 impl Default for Executor {
@@ -84,6 +85,7 @@ impl Executor {
             driver: None,
             timer: Timer::new(),
             blocking: BlockingPool::default(),
+            idle_tick: IDLE_TICK,
         }
     }
 
@@ -95,7 +97,14 @@ impl Executor {
             driver: Some(driver),
             timer: Timer::new(),
             blocking: BlockingPool::default(),
+            idle_tick: IDLE_TICK,
         }
+    }
+
+    /// The configured idle tick.
+    #[must_use]
+    pub fn idle_tick(&self) -> Duration {
+        self.idle_tick
     }
 
     /// A cloneable handle for spawning tasks from other threads.
@@ -184,8 +193,8 @@ impl Executor {
     fn idle(&mut self) {
         let now = Instant::now();
         self.timer.fire_expired(now);
-        let until_next = self.timer.time_until_next(now).unwrap_or(IDLE_TICK);
-        let wait = until_next.min(IDLE_TICK);
+        let until_next = self.timer.time_until_next(now).unwrap_or(self.idle_tick);
+        let wait = until_next.min(self.idle_tick);
         match &self.driver {
             Some(driver) => {
                 let mut driver = driver.lock().expect("driver mutex poisoned");
@@ -258,5 +267,55 @@ impl Future for YieldNow {
             waker.wake_by_ref();
         }
         Poll::Pending
+    }
+}
+
+/// Configures an [`Executor`] before construction.
+#[derive(Clone)]
+pub struct ExecutorBuilder {
+    driver: Option<Arc<Mutex<dyn Driver>>>,
+    idle_tick: Duration,
+}
+
+impl Default for ExecutorBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ExecutorBuilder {
+    /// An executor with no driver and the default idle tick.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            driver: None,
+            idle_tick: IDLE_TICK,
+        }
+    }
+
+    /// Installs the IO/event driver polled while the executor idles.
+    #[must_use]
+    pub fn driver(mut self, driver: Arc<Mutex<dyn Driver>>) -> Self {
+        self.driver = Some(driver);
+        self
+    }
+
+    /// Maximum time the executor sleeps in one idle pass (also the
+    /// driver wait cap). Smaller = lower wake latency, more wakeups.
+    #[must_use]
+    pub fn idle_tick(mut self, tick: Duration) -> Self {
+        self.idle_tick = tick;
+        self
+    }
+
+    /// Builds the executor.
+    #[must_use]
+    pub fn build(self) -> Executor {
+        let mut ex = match self.driver {
+            Some(driver) => Executor::with_driver(driver),
+            None => Executor::new(),
+        };
+        ex.idle_tick = self.idle_tick;
+        ex
     }
 }

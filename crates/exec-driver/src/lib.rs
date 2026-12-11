@@ -77,6 +77,31 @@ struct OpState {
     slot: Option<u32>,
 }
 
+/// Ring and buffer-pool shape for a driver.
+#[derive(Debug, Clone, Copy)]
+pub struct UringConfig {
+    /// Ring submission entries.
+    pub entries: u32,
+    /// Registered-buffer slots.
+    pub pool_capacity: usize,
+    /// Bytes per registered-buffer slot.
+    pub buf_size: usize,
+    /// Try SQPOLL (kernel-side submission polling) first; falls back
+    /// automatically when the probe says the kernel/user denies it.
+    pub sqpoll: bool,
+}
+
+impl Default for UringConfig {
+    fn default() -> Self {
+        Self {
+            entries: DEFAULT_RING_ENTRIES,
+            pool_capacity: DEFAULT_POOL_CAPACITY,
+            buf_size: uring_kit::DEFAULT_BUF_SIZE,
+            sqpoll: false,
+        }
+    }
+}
+
 /// io_uring driver over [`uring-kit`]: owns the ring, the registered
 /// buffer pool, and the completion slab. Single-threaded by contract
 /// (the executor owns it; the `Mutex` coordinates op futures on the
@@ -131,6 +156,31 @@ impl UringDriver {
         let pool = BufferPool::new(pool_capacity, buf_size)
             .expect("registered buffer pool allocation failed");
         let engine = UringEngine::new(entries, Some(&pool), false)?;
+        Ok(Self {
+            engine: Box::new(engine) as Box<dyn Engine + Send>,
+            pool,
+            ops: Vec::new(),
+            cqes: Vec::new(),
+        })
+    }
+
+    /// Builds a driver from configuration: ring shape, pool shape, and
+    /// the SQPOLL ladder (try only when permitted; never fail on denial).
+    ///
+    /// # Errors
+    /// Ring creation or buffer-pool registration failure.
+    pub fn from_config(config: UringConfig) -> io::Result<Self> {
+        let pool = BufferPool::new(config.pool_capacity, config.buf_size)
+            .expect("registered buffer pool allocation failed");
+        let sqpoll = config.sqpoll && matches!(Probe::detect(), Ok(p) if p.sqpoll_permitted());
+        let engine = UringEngine::new_with_flags(
+            config.entries,
+            Some(&pool),
+            uring_kit::uring::UringFlags {
+                sqpoll,
+                ..uring_kit::uring::UringFlags::default()
+            },
+        )?;
         Ok(Self {
             engine: Box::new(engine) as Box<dyn Engine + Send>,
             pool,

@@ -74,3 +74,24 @@ fn driver_reports_when_unavailable() {
     // io_uring) or the report says so — never a panic.
     let _ = UringDriver::available();
 }
+
+#[test]
+fn config_builds_driver_with_sqpoll_ladder() {
+    if !UringDriver::available() {
+        eprintln!("io_uring unavailable; skipping config test");
+        return;
+    }
+    // sqpoll: true exercises the ladder: permitted -> SQPOLL ring,
+    // otherwise a silent fallback. Either way construction succeeds.
+    let cfg = exec_driver::UringConfig {
+        entries: 32,
+        sqpoll: true,
+        ..exec_driver::UringConfig::default()
+    };
+    let driver = UringDriver::from_config(cfg).expect("config driver");
+    let handle = DriverHandle::new(Arc::new(Mutex::new(driver)));
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    drop(listener);
+}
