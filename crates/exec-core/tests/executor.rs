@@ -1,5 +1,9 @@
 //! Core executor tests: spawn ordering, yield interleaving, remote wake.
 
+// Failure arms of `match` on a poll outcome are clearest as
+// `assert!(false, msg)`; the lint targets production code.
+#![allow(clippy::assertions_on_constants)]
+
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

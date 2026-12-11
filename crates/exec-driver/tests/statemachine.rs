@@ -6,6 +6,10 @@
 //! Failure style: `expect`/`assert_eq` only (the crate lints deny
 //! explicit `panic!` in every target, tests included).
 
+// Failure arms of `match` on a poll outcome are clearest as
+// `assert!(false, msg)`; the lint targets production code.
+#![allow(clippy::assertions_on_constants)]
+
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
