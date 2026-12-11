@@ -32,6 +32,8 @@ mod task;
 pub mod time;
 
 pub use blocking::{BlockingPool, Join};
+#[cfg(feature = "macros")]
+pub use exec_macros::{main, test};
 pub use sync::Notify;
 pub use time::{sleep, timeout, Elapsed, Sleep, Timer};
 

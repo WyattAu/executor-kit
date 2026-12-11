@@ -171,6 +171,7 @@ name = "exec-core"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "exec-macros",
  "loom",
 ]
 
@@ -182,6 +183,15 @@ dependencies = [
  "exec-tls",
  "libc",
  "uring-kit",
+]
+
+[[package]]
+name = "exec-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

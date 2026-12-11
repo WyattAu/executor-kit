@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/exec-core", "crates/exec-driver", "crates/exec-tls", "crates/exec-compat"]
+members = ["crates/exec-core", "crates/exec-driver", "crates/exec-tls", "crates/exec-compat", "crates/exec-macros"]
 
 [workspace.package]
 edition = "2021"
