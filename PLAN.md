@@ -23,7 +23,7 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M2h | attribute macros | done | exec-macros proc-macro crate: #[exec_core::main]/#[exec_core::test] behind the `macros` feature; both tested |
 | M2f | tokio sidecar compat adapter | done | exec-compat: current-thread tokio runtime hosted inside our executor (blocking by design, no shared IO/timers), handle reuse; tokio net service runs as a sidecar task while our timer keeps working; 3 tests |
 | M3 | Lock-free task scheduling | done | intrusive Treiber ready queue (single consumer), 2-bit state protocol confined to task.rs (unsafe denied crate-wide, one audited module), loom model-check green; bench 10.35s -> 5.51ms (1877x; dominant factor was the idle-gate early-return fix, queue is structural); raw-waker/slab variants NOT pursued (gate already passed, marginal gain) |
-| M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |
+| M4 | Consumers | **doing** | docs/vane-migration.md: 3-stage plan (aux tasks now; engine unification via uring-kit; per-conn futures gated on zero-alloc tasks + h2). Publish gates pending. |
 
 ## Session log
 

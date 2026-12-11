@@ -1,0 +1,70 @@
+# Vane migration: adopting executor-kit
+
+**Verdict**: migrate vane in three stages, smallest first; do NOT move the
+session loop until the zero-alloc task model and an h2 lane exist. Stage 1
+(auxiliary tasks) is safe today; stage 3 (per-connection futures) is gated
+on benchmarks, not ambition.
+
+## Current vane inventory (verified 2026-12-11)
+
+| Piece | Where | Size / facts |
+|---|---|---|
+| Worker loop | `vane-kernel/src/worker.rs` | ~2,100 lines: pinned thread-per-core, generational session slab, buffer pool, splice relay, mio/uring dual engine, its own metrics registry |
+| Engine | `vane-kernel/src/engine{,.rs}/uring.rs`, `mio_engine` | the code uring-kit was extracted from |
+| TLS | `vane-tls/src/lib.rs` | 653 lines: rustls policy (ALPN h2/http1, ticketer, PQ feature), shm ticket keys |
+| HTTP/2 | `vane-kernel/src/h2/` | in-tree h2 |
+| Substrate dependency | vane workspace | **does not depend on uring-kit** (own engine copy) |
+
+Estate-first note: two TLS lanes now exist. Consolidation rule for the
+migration: `vane-tls` keeps policy/config (it is the production one),
+`exec-tls` keeps the step-driven executor adapter; the adapter takes a
+`rustls::ClientConfig`/`ServerConfig` built by whoever owns policy.
+
+## Stage 1: auxiliary tasks (adopt now, low risk)
+
+Keep the session loop; adopt `exec-core` for everything beside it:
+
+- timers: `sleep`/`timeout` for deadlines (replaces bespoke deadline handling)
+- `spawn_blocking` for certificate reloads, DNS, fs
+- `Metrics` counters alongside vane's own registry (one idle thread runs a
+  small executor; the worker loop stays untouched)
+
+Gate: vane's existing tests and bench unchanged; the executor thread costs
+one core unless multiplexed onto the worker's idle time.
+
+## Stage 2: engine unification (adopt when convenient)
+
+Replace vane's engine copy with `uring_kit::{UringEngine, MioEngine}`
+(feature `mio` for the readiness fallback). This is the dogfood step:
+vane stops carrying a fork of the code that was extracted from it.
+
+Gaps to close first:
+- uring-kit must expose what vane's engine uses beyond the current trait
+  (h2-related ops, splice pumps are present; audit `worker.rs` call sites)
+- perf gate: vane's own bench must not regress (io_uring path parity)
+
+## Stage 3: per-connection futures (gated, not yet)
+
+Run sessions as futures on `exec-core` + `exec-driver` (accept is ready,
+TLS adapter ready after M2e).
+
+Blocking gaps (each is a prerequisite, not a detail):
+
+| Gap | Why it blocks | Where tracked |
+|---|---|---|
+| zero-alloc tasks | vane's session model is allocation-free by design; exec-core allocates one `Arc` per task (M3 kept the simple design after the bench gate passed on other grounds) | executor-kit PLAN M3 |
+| h2 on exec-core | vane ships h2 in-tree; executor-kit has no h2 lane (http-kit is HTTP/1.1 only) | http-kit PLAN H4 |
+| file IO in exec-driver | needs the next uring-kit release | executor-kit PLAN + branch feat/file-io |
+| TLS adapter over Connected | done at exec-tls level (M2e); vane-tls policy needs a thin config bridge | executor-kit PLAN M2e |
+
+Gate to start stage 3: stage 2 merged, zero-alloc tasks at bench parity,
+h2 lane design accepted. Until then the worker loop stays: it is the
+production artifact, and a half-migrated data plane is the worst outcome.
+
+## What NOT to do
+
+- Do not delete `worker.rs` incrementally: it is the only h2 + TLS + splice
+  integration that works in production.
+- Do not run a second executor per worker without measuring core budget.
+- Do not fork uring-kit inside vane again; contribute the missing ops
+  upstream.
