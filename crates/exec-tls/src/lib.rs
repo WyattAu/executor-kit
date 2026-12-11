@@ -26,6 +26,8 @@
 use std::io;
 use std::sync::Arc;
 
+pub use rustls;
+
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection};
 
@@ -58,6 +60,9 @@ pub struct TlsStream {
     side: Side,
     /// TLS records produced but not yet fully written to the duplex.
     pending: Vec<u8>,
+    /// Encrypted bytes received but not yet consumed by rustls (a socket
+    /// read can carry more than one record, or a partial one).
+    inbound: Vec<u8>,
     /// Plaintext EOF observed (peer close_notify or transport EOF).
     eof: bool,
 }
@@ -87,6 +92,7 @@ impl TlsStream {
         Ok(Self {
             side: Side::Client(conn),
             pending: Vec::new(),
+            inbound: Vec::new(),
             eof: false,
         })
     }
@@ -100,6 +106,7 @@ impl TlsStream {
         Ok(Self {
             side: Side::Server(conn),
             pending: Vec::new(),
+            inbound: Vec::new(),
             eof: false,
         })
     }
@@ -111,6 +118,12 @@ impl TlsStream {
             Side::Client(c) => c.is_handshaking(),
             Side::Server(c) => c.is_handshaking(),
         }
+    }
+
+    /// True when TLS records are buffered but not yet written out.
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// True when the TLS layer wants encrypted bytes from the peer.
@@ -133,10 +146,7 @@ impl TlsStream {
     /// protocol error.
     pub fn handshake_step(&mut self, io: &mut impl Duplex) -> io::Result<bool> {
         self.flush(io)?;
-        if !self.is_handshaking() {
-            return Ok(true);
-        }
-        if self.wants_read() {
+        if self.is_handshaking() && self.wants_read() {
             let mut buf = [0u8; 4096];
             match io.read(&mut buf) {
                 Ok(0) => {
@@ -154,7 +164,10 @@ impl TlsStream {
             }
         }
         self.flush(io)?;
-        Ok(!self.is_handshaking())
+        // Complete only when the handshake is done AND every produced
+        // record has reached the duplex: resolving with pending output
+        // hands the peer an in-flight write the next owner would repeat.
+        Ok(!self.is_handshaking() && !self.has_pending())
     }
 
     /// Reads plaintext. `Ok(0)` is a clean EOF (close_notify or transport
@@ -266,18 +279,32 @@ impl TlsStream {
     }
 
     fn feed(&mut self, data: &[u8]) -> io::Result<()> {
-        let mut reader = data;
-        match &mut self.side {
-            Side::Client(c) => {
-                let _ = c.read_tls(&mut reader)?;
-                c.process_new_packets()
-                    .map_err(|e| io::Error::other(format!("{e}")))?;
+        self.inbound.extend_from_slice(data);
+        // Never call read_tls with an empty reader: rustls treats Ok(0)
+        // as transport EOF, which would poison the connection.
+        while !self.inbound.is_empty() {
+            // read_tls consumes only what it needs for its records; the
+            // rest stays buffered for the next call (dropping it corrupts
+            // the stream whenever one socket read carries several
+            // records or splits one).
+            let mut cursor = std::io::Cursor::new(self.inbound.as_slice());
+            let res = match &mut self.side {
+                Side::Client(c) => c.read_tls(&mut cursor),
+                Side::Server(c) => c.read_tls(&mut cursor),
+            };
+            let n = res?;
+            self.inbound.drain(..n.min(self.inbound.len()));
+            if n == 0 {
+                return Ok(());
             }
-            Side::Server(c) => {
-                let _ = c.read_tls(&mut reader)?;
-                c.process_new_packets()
-                    .map_err(|e| io::Error::other(format!("{e}")))?;
-            }
+            let _state = match &mut self.side {
+                Side::Client(c) => c
+                    .process_new_packets()
+                    .map_err(|e| io::Error::other(format!("{e}")))?,
+                Side::Server(c) => c
+                    .process_new_packets()
+                    .map_err(|e| io::Error::other(format!("{e}")))?,
+            };
         }
         Ok(())
     }

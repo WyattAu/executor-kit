@@ -55,6 +55,9 @@ use uring_kit::{BufferPool, Cqe, Engine, Probe, UringEngine};
 
 use uring_kit::Poll as EnginePoll;
 
+#[cfg(feature = "tls")]
+pub mod tls;
+
 /// Slab index for operations not yet submitted.
 const INVALID_KEY: usize = usize::MAX;
 /// Upper bound on in-flight ops: the token's generation field is 24 bits.
@@ -218,7 +221,9 @@ impl Driver for UringDriver {
             let mut wake_now = None;
             let mut orphan = false;
             if let Some(Some(state)) = self.ops.get_mut(key) {
-                state.result = Some(cqe.result);
+                if state.result.is_none() {
+                    state.result = Some(cqe.result);
+                }
                 match state.waker.take() {
                     Some(waker) => wake_now = Some(waker),
                     None => orphan = true,
@@ -291,12 +296,14 @@ impl DriverHandle {
                 return Err(e);
             }
         }
+        let local_addr = std_listener.local_addr()?;
         // Registration succeeded: the ring path owns the fd now.
         let _transferred = std_listener.into_raw_fd();
         Ok(Listener {
             driver: Arc::clone(&self.0),
             fd,
             key,
+            local_addr,
         })
     }
 }
@@ -407,6 +414,22 @@ impl Connected {
             written: 0,
             slot: None,
             key: INVALID_KEY,
+            submitted: false,
+        }
+    }
+
+    /// Queues one read with an owned buffer: the buffer comes back with
+    /// the result, so the future can be stored across polls (TLS and
+    /// other self-driving state machines need this). Same pool-slot
+    /// lifecycle and size invariant as [`Connected::read`].
+    pub fn read_owned(&self, buf: Vec<u8>) -> ReadOwned {
+        ReadOwned {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            buf: Some(buf),
+            slot: None,
+            key: INVALID_KEY,
+            submitted: false,
         }
     }
 
@@ -469,6 +492,9 @@ pub struct WriteAll {
     written: usize,
     slot: Option<u32>,
     key: usize,
+    /// An SQE for the current chunk is in flight: poll only for its CQE,
+    /// never resubmit (a resubmit writes the same bytes twice).
+    submitted: bool,
 }
 
 impl Drop for WriteAll {
@@ -501,6 +527,7 @@ impl Future for WriteAll {
                 return Poll::Ready(Ok(()));
             }
             if let Some(res) = driver.take_result(this.key) {
+                this.submitted = false;
                 match res {
                     Ok(n) => {
                         if n == 0 {
@@ -519,6 +546,12 @@ impl Future for WriteAll {
                         return Poll::Ready(Err(e));
                     }
                 }
+            }
+            if this.submitted {
+                // An SQE for this chunk is in flight: wait for its CQE,
+                // never resubmit (a resubmit writes the same bytes twice).
+                driver.register_waker(this.key, cx.waker());
+                return Poll::Pending;
             }
             let slot = match this.slot {
                 Some(slot) => slot,
@@ -564,6 +597,7 @@ impl Future for WriteAll {
                     this.written += n as usize;
                 }
                 Ok(EnginePoll::Pending) => {
+                    this.submitted = true;
                     driver.register_waker(this.key, cx.waker());
                     return Poll::Pending;
                 }
@@ -754,6 +788,7 @@ pub struct Listener {
     driver: Arc<Mutex<UringDriver>>,
     fd: RawFd,
     key: usize,
+    local_addr: SocketAddr,
 }
 
 impl std::fmt::Debug for Listener {
@@ -767,6 +802,12 @@ impl Listener {
     #[must_use]
     pub fn fd(&self) -> RawFd {
         self.fd
+    }
+
+    /// The bound address (real port when bound to port 0).
+    #[must_use]
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
     }
 
     /// Waits for the next connection. v0.1 contract: one outstanding
@@ -853,6 +894,148 @@ impl Future for Accept {
                 Poll::Pending
             }
             Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+}
+
+/// Future for [`Connected::read_owned`]: resolves to
+/// `(io::Result<bytes>, buffer)`, always returning the buffer.
+pub struct ReadOwned {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    buf: Option<Vec<u8>>,
+    slot: Option<u32>,
+    key: usize,
+    submitted: bool,
+}
+
+impl std::fmt::Debug for ReadOwned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadOwned").field("fd", &self.fd).finish()
+    }
+}
+
+impl Drop for ReadOwned {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if self.key == INVALID_KEY {
+            driver.free_key(self.key);
+        } else if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+            // Orphan: the CQE path releases the slot (kernel owns it).
+            state.waker = None;
+        }
+    }
+}
+
+impl Future for ReadOwned {
+    type Output = (io::Result<usize>, Vec<u8>);
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        let buf = this.buf.take().unwrap_or_default();
+        if this.submitted {
+            if let Some(res) = driver.take_result(this.key) {
+                let n = match res {
+                    Ok(n) => n as usize,
+                    Err(e) => {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        this.buf = Some(buf);
+                        return Poll::Ready((Err(e), Vec::new()));
+                    }
+                };
+                if n > 0 {
+                    let src = driver
+                        .pool
+                        .slot(this.slot.expect("slot held while reading"));
+                    let cap = buf.len().min(n);
+                    let mut out = buf;
+                    match out.get_mut(..cap) {
+                        Some(dst) => {
+                            dst.copy_from_slice(
+                                src.get(..cap).expect("kernel read within pool buffer"),
+                            );
+                        }
+                        None => {
+                            driver.free_key(this.key);
+                            this.key = INVALID_KEY;
+                            return Poll::Ready((
+                                Err(io::Error::other("kernel read exceeds caller buffer")),
+                                Vec::new(),
+                            ));
+                        }
+                    }
+                    driver.free_key(this.key);
+                    this.key = INVALID_KEY;
+                    return Poll::Ready((Ok(n), out));
+                }
+                driver.free_key(this.key);
+                this.key = INVALID_KEY;
+                return Poll::Ready((Ok(0), buf));
+            }
+            driver.register_waker(this.key, cx.waker());
+            this.buf = Some(buf);
+            return Poll::Pending;
+        }
+        let slot = driver
+            .pool
+            .take()
+            .expect("registered buffer pool exhausted");
+        this.slot = Some(slot);
+        if buf.len() < driver.pool.buf_size() {
+            driver.pool.release(slot);
+            this.slot = None;
+            this.buf = Some(buf);
+            return Poll::Ready((
+                Err(io::Error::other(
+                    "read buffer smaller than one registered-buffer chunk",
+                )),
+                Vec::new(),
+            ));
+        }
+        let key = driver.alloc().expect("in-flight operation table exhausted");
+        this.key = key;
+        driver.stage_slot(key, slot);
+        let token = driver.token(Op::Read, slot, key);
+        match driver.engine.read(token, this.fd, slot) {
+            Ok(EnginePoll::Done(n)) => {
+                let n = n as usize;
+                let mut out = buf;
+                if n > 0 {
+                    let src = driver.pool.slot(slot);
+                    let cap = out.len().min(n);
+                    match out.get_mut(..cap) {
+                        Some(dst) => {
+                            dst.copy_from_slice(
+                                src.get(..cap).expect("inline read within pool buffer"),
+                            );
+                        }
+                        None => {
+                            driver.free_key(key);
+                            return Poll::Ready((
+                                Err(io::Error::other("kernel read exceeds caller buffer")),
+                                Vec::new(),
+                            ));
+                        }
+                    }
+                }
+                driver.free_key(key);
+                this.key = INVALID_KEY;
+                Poll::Ready((Ok(n), out))
+            }
+            Ok(EnginePoll::Pending) => {
+                this.submitted = true;
+                this.buf = Some(buf);
+                driver.register_waker(key, cx.waker());
+                Poll::Pending
+            }
+            Err(e) => {
+                driver.free_key(key);
+                this.key = INVALID_KEY;
+                this.buf = Some(buf);
+                Poll::Ready((Err(e), Vec::new()))
+            }
         }
     }
 }

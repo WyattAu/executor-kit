@@ -164,6 +164,7 @@ name = "exec-driver"
 version = "0.1.0"
 dependencies = [
  "exec-core",
+ "exec-tls",
  "libc",
  "uring-kit",
 ]

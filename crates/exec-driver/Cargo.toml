@@ -11,7 +11,13 @@ categories = ["asynchronous", "os::linux-apis"]
 
 [dependencies]
 exec-core = { path = "../exec-core", version = "0.1.0" }
+exec-tls = { path = "../exec-tls", version = "0.1.0", optional = true }
 uring-kit.workspace = true
+
+[features]
+default = []
+# Async TLS over connected sockets (exec-tls state machines on this driver).
+tls = ["dep:exec-tls"]
 
 [dev-dependencies]
 libc = "0.2"

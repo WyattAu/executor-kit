@@ -17,7 +17,7 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M2b | mio/epoll fallback driver | todo | needs its own op-future layer (uring-kit's Engine trait is uring-shaped): a full second backend |
 | M2c | compio-driver backstop spike | todo | bench our uring backend vs compio-driver on the same op suite; adopt/defer ADR |
 | M2d | TLS layer | done | exec-tls: step-driven rustls layer over a non-blocking Duplex (executor-agnostic); CA+EE fixtures; in-memory handshake, echo, close_notify EOF tests |
-| M2e | Async adapter: exec-tls over Connecte (Connected sockets) | todo | needs owned-buffer Read in exec-driver (Read currently borrows) |
+| M2e | Async adapter: exec-tls over Connected | done | ReadOwned (owned-buffer read), DuplexOps bridge (in-flight ops per future), TlsHandshake/TlsConnected/TlsWrite/TlsRead/TlsClose; loopback TLS echo over io_uring green. Debugged: WriteAll double-submit (missing in-flight flag + double take_result), handshake resolving with unflushed records, feed discarding unconsumed TLS bytes |
 | M2f | tokio sidecar compat adapter | todo | roadmap S4 |
 | M3 | Zero-alloc tasks | todo | intrusive run queues + raw wakers (unsafe module, uring-kit lint posture), loom model-check, bench-gated vs M0 numbers |
 | M4 | Consumers | todo | migrate vane worker model + uring-http-kit onto the executor; crates.io publish gates (deny/audit/semver/SBOM) |
