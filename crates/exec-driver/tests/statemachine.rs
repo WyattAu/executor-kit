@@ -809,7 +809,7 @@ fn listener_accept_pending_then_cqe() {
     let listener = handle
         .bind("127.0.0.1:0".parse().expect("addr"))
         .expect("bind");
-    let mut accept = listener.accept();
+    let accept = listener.accept();
     assert!(poll_fut(&mut accept).is_pending());
     // The listener owns slab key 0; the CQE routes by generation.
     push_accept(&cqes, 0, Ok(51));
@@ -831,7 +831,7 @@ fn listener_accept_inline() {
     let listener = handle
         .bind("127.0.0.1:0".parse().expect("addr"))
         .expect("bind");
-    let mut accept = listener.accept();
+    let accept = listener.accept();
     let conn = ready(poll_fut(&mut accept), "accept completed").expect("accept ok");
     assert_eq!(conn.fd(), 52);
 }
@@ -1006,7 +1006,7 @@ fn accept_cqe_error_surfaces() {
     let listener = handle
         .bind("127.0.0.1:0".parse().expect("addr"))
         .expect("bind");
-    let mut accept = listener.accept();
+    let accept = listener.accept();
     assert!(poll_fut(&mut accept).is_pending());
     push_accept(&cqes, 0, Err(io::Error::from_raw_os_error(24))); // EMFILE
     dispatch(&driver);
@@ -1202,7 +1202,7 @@ fn debug_impls_and_accessors() {
         .expect("bind");
     assert!(listener.fd() >= 0);
     assert!(format!("{listener:?}").contains("Listener"));
-    let mut accept = listener.accept();
+    let accept = listener.accept();
     assert!(format!("{accept:?}").contains("Accept"));
 
     let conn = connect_inline(&handle);
