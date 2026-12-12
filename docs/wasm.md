@@ -11,7 +11,7 @@ proof.
 
 | Crate | Repo | Browser wasm | WASI | Usable there? | Why |
 |---|---|---|---|---|---|
-| exec-core | executor-kit | builds (CI) | builds (CI) | yes, executor-only | no IO; parking and threads are target-gated away (idle yields to the host); timers unsupported on browser wasm (`Instant` absent), WASI has a clock but the wasm idle path is conservative |
+| exec-core | executor-kit | builds (CI) + runtime-tested on Node | builds (CI) | yes, executor-only | no IO; parking and threads are target-gated away (idle yields to the host); timers unsupported on browser wasm (`Instant` absent), WASI has a clock but the wasm idle path is conservative. tests/wasm.rs runs 5 tests on Node (spawn/yield/block_on, inline blocking, Notify, metrics) |
 | exec-driver | executor-kit | builds (CI) | builds (CI) | file IO on WASI only | split: native io_uring module vs wasm module; browser wasm has no fds and WASI preview1 has no connect/bind, so the wasm lane is `WasiFile` (stable seek + read/write) and no sockets |
 | exec-tls | executor-kit | builds (CI) | builds (CI) | with a pure-Rust provider | ring is native-only (`cfg(not(wasm))`); on wasm the consumer installs a provider (e.g. `rustls-pure`) and browser wasm needs `rustls-pki-types/web` (already wired) |
 | exec-compat | executor-kit | builds (CI) | builds (CI) | no | tokio's runtime has no meaningful wasm behavior; the crate hosts tokio *on native* |

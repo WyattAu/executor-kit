@@ -62,3 +62,10 @@ jobs:
         run: |
           rustup target add wasm32-wasip1
           cargo check -p exec-core -p exec-tls -p exec-driver -p exec-compat --target wasm32-wasip1
+      - name: wasm runtime tests (exec-core on Node)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: |
+          # CLI must match wasm-bindgen (pinned by wasm-bindgen-test 0.3.77).
+          cargo install wasm-bindgen-cli --version 0.2.127 --locked
+          cargo test -p exec-core --target wasm32-unknown-unknown --test wasm

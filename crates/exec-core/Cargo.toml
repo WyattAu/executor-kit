@@ -19,8 +19,14 @@ macros = ["dep:exec-macros"]
 [dependencies]
 exec-macros = { path = "../exec-macros", version = "0.1.0", optional = true }
 
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.77"
+
 [dev-dependencies]
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+# loom only runs natively (tests/loom_task.rs); it does not build for wasm.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 loom = { version = "0.7", default-features = false }
 
 [[bench]]
