@@ -91,3 +91,45 @@ Pattern: the projects that "solved" wasm did it by swapping an edge
 portable cores (sql-kit, http-kit, exec-tls) are positioned exactly at
 those edges, so the highest-leverage outside contribution is a wasm
 transport for sqlx-style clients (open issue #4426) built on sql-kit.
+
+## Named crates (requested 2026-12-12)
+
+Fifteen crates: three estate-owned, twelve external. Tags: [verified]
+means checked this session (build, search result, or dated issue);
+[expected] means reasoned from the dependency graph or architecture but
+not built here. Estate crates were made wasm-compatible where possible.
+
+### Estate-owned
+
+| Crate | wasm status | Change |
+|---|---|---|
+| healthkit | [verified] core builds for wasm32-unknown-unknown with `--no-default-features` | tokio `signal` (needs mio) is a non-wasm target dependency. The default `axum` feature is native-only by nature |
+| ws-kit | [verified] builds with `--no-default-features` | none needed; the `axum` default (and `redis`) are native-only |
+| blobkit | [verified] builds for wasm32-unknown-unknown | tokio trimmed to the wasm-supported set; `fs`/`rt-multi-thread` are non-wasm target deps; the `local` store is cfg'd off wasm (memory store is the wasm backend) |
+
+### External
+
+| Crate | wasm status | Alternative / verdict |
+|---|---|---|
+| axum | [expected] no wasm server: hyper + tokio net | Browser clients use reqwest's wasm client; protocols use http-kit. A server needs a real host |
+| redis | [expected] socket client, no browser wasm | HTTP-based KV or a JS client via wasm-bindgen; WASI p2 sockets are the forward path |
+| deadpool-redis | [expected] same as redis | Same |
+| aws-config | [verified] the SDK has wasm support with a configurable time source and HTTP connector; `aws-smithy-wasm` ships a WASI p2 connector (aws-sdk-rust #59, smithy-rs #2087) | Use it on wasm with a custom connector + time source; the default HTTPS client does not build there |
+| svix | [expected] HTTP webhook client over reqwest | May follow reqwest's fetch client on wasm (unverified) |
+| web-push | [expected] crypto + HTTP | Medium effort: pure-Rust provider + fetch, or a JS library via wasm-bindgen |
+| tonic | [verified] server not wasm; clients via `tonic-web-wasm-client` 0.9.2 (gRPC-web over fetch) | Compile tonic with default features off and plug the wasm client |
+| tokio-tungstenite | [expected] tokio net, no browser wasm | web-sys `WebSocket` or ws-kit's wasm build |
+| alloy-provider | [verified] alloy has a wasm CI job; the `ws` feature currently breaks wasm via tokio/time in pubsub (#4023, fix #4027 open); wasip1 support merged (#3289) | Use HTTP transport; wait for #4027 before `ws` |
+| tokio-rustls | [expected] generic over IO traits, so it builds on wasm with a rustls provider | The same target split exec-tls uses (ring native, pure provider on wasm) |
+| hyper-util | [verified] `client-legacy` builds on wasm/fuchsia since 0.1.22 (2026-12-09) with a custom connector; `TokioIo` usable on wasm (#218) | Use a custom connector; no `HttpConnector` on wasm |
+| tokio-stream | [expected] compiles on wasm (tokio sync/time only) | Use with `default-features = false` where wrappers need net |
+
+### What is actually port-worthy
+
+The pattern holds: none of these needs a rewrite. The work is at the
+edges, and the estate already ships the pieces: a protocol core
+(http-kit, sql-kit, mcp-kit-core), a TLS layer with a target-split
+provider (exec-tls), an executor that runs on wasm (exec-core) and a
+readiness/wasm driver split (exec-driver). The external crates that did
+"add wasm" (reqwest, hyper-util, alloy, rusqlite) all did it the same
+way: target-split dependencies and swap the transport or provider.
