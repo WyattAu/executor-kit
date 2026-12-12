@@ -44,7 +44,9 @@ Probe the kernel first: `UringDriver::available()` (io_uring present, ≥ 5.5).
 
 ## Status
 
-v0.1.0 skeleton (PLAN.md tracks milestones):
+**v0.1.0 published** on crates.io (exec-core, exec-driver, exec-tls,
+exec-compat, exec-macros) with tag `v0.1.0` and a verified release lane.
+PLAN.md tracks milestones; the current state:
 
 - **Works**: spawn/yield/block_on, remote spawn + condvar park, io_uring
   loopback echo end to end (connect → write → read → close), probe gating.
