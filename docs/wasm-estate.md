@@ -67,3 +67,27 @@ excluded), counting repos per dependency class.
 3. Executor lane: services that only need scheduling move to exec-core.
 4. Leave alone: ring/openssl consumers (swap providers when a wasm build
    is actually needed), io-uring/mio code (no fds).
+
+## Outside the estate (verified 2026-12-12)
+
+Which widely-used libraries still lack wasm support, and whether porting
+them is worth it.
+
+| Library | Complaint status | Port verdict |
+|---|---|---|
+| rusqlite | Solved upstream: wasm32-unknown-unknown support since 0.38 (Dec 2025) via sqlite-wasm-rs; follow-ups in 2026 (opt-out feature, wasm-bindgen host functions, SQLCipher on wasm: issues 1828/1979/2002) | No port needed. The remaining friction is feature plumbing, not absence |
+| sqlx | Long-standing: SQLite-for-wasm PR closed as unviable (blocking SQLite vs async API, no threads, #3994/#2985); wasip2/wasip3 support in flight (#4056); open request #4426: "connect over a caller-provided socket and a wasm-safe Instant" for hosts like Cloudflare Workers | Worth it at the transport edge. The estate already has the codec (sql-kit) and the Instant workaround (web-time) this issue asks for |
+| tokio (browser wasm) | Declared out of scope upstream (#6178 closed); WASI p1/p2 supported, wasip3 in progress; emscripten merged 2026 with JSPI (#8281); community requests for browser fs/threads/timer (#7550) | Not by us: tokio needs maintainers per platform, and the estate executor (exec-core) already covers browser wasm |
+| reqwest | Solved: automatic fetch-based client on wasm32 (browser owns TLS, cookies, connection pool) | No port. This is the model: swap the transport, keep the API |
+| ring | Still no wasm32-unknown-unknown support (hit this session: SecureRandom unsatisfied) | No: use rustls-pure / RustCrypto providers (ADR-0005) |
+| openssl | No wasm target upstream | No: provider swap, never a fork (ADR-0005) |
+| mio / io-uring | No wasm (kernel polling) | No: WASI p2 sockets or JS interop at the edge |
+| rayon / thread pools | No wasm (no threads) | No: executor lane (exec-core) or inline work |
+| chrono (Local::now) | Solved by a wasmbind feature | Trivial flag |
+| std Instant on browser wasm | Missing by design | Solved by web-time |
+
+Pattern: the projects that "solved" wasm did it by swapping an edge
+(transport, provider, clock, entropy), never by rewriting. The estate's
+portable cores (sql-kit, http-kit, exec-tls) are positioned exactly at
+those edges, so the highest-leverage outside contribution is a wasm
+transport for sqlx-style clients (open issue #4426) built on sql-kit.
