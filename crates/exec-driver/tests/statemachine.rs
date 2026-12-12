@@ -121,6 +121,35 @@ impl Engine for MockEngine {
         }
     }
 
+    fn read_at(
+        &mut self,
+        _token: Token,
+        _fd: RawFd,
+        _slot: u32,
+        _file_offset: u64,
+    ) -> io::Result<EnginePoll> {
+        match pop_opt(&self.read_scripts) {
+            Some(Ok(poll)) => Ok(poll),
+            Some(Err(e)) => Err(e),
+            None => Err(exhausted()),
+        }
+    }
+
+    fn write_at(
+        &mut self,
+        _token: Token,
+        _fd: RawFd,
+        _slot: u32,
+        _len: usize,
+        _file_offset: u64,
+    ) -> io::Result<EnginePoll> {
+        match pop_opt(&self.write_scripts) {
+            Some(Ok(poll)) => Ok(poll),
+            Some(Err(e)) => Err(e),
+            None => Err(exhausted()),
+        }
+    }
+
     fn read_vectored(
         &mut self,
         _token: Token,
@@ -1056,4 +1085,141 @@ fn driver_debug_lists_inflight() {
     let text = format!("{:?}", driver.lock().expect("driver mutex poisoned"));
     assert!(text.contains("UringDriver"), "{text}");
     assert!(text.contains("inflight_ops"), "{text}");
+}
+
+#[test]
+fn file_read_and_write_paths() {
+    let mock = MockEngine::new();
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(2)));
+    mock.write_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let close_scripts = std::sync::Arc::clone(&mock.close_scripts);
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("f.bin");
+    let file = handle.create(&path).expect("create");
+
+    let mut write = file.write_at(0, b"hello");
+    assert!(poll_fut(&mut write).is_pending());
+    push_cqe(&cqes, 0, Ok(5)); // the in-flight write completes
+    dispatch(&driver);
+    ready(poll_fut(&mut write), "write completed").expect("write ok");
+
+    let mut read = file.read_at(0, vec![0u8; 64]);
+    let (res, buf) = match poll_fut(&mut read) {
+        Poll::Ready(pair) => pair,
+        Poll::Pending => (
+            Err(io::Error::other("read must complete inline")),
+            Vec::new(),
+        ),
+    };
+    assert_eq!(res.expect("read ok"), 2);
+    assert_eq!(buf.len(), 64);
+
+    // Small buffer is rejected before submission.
+    let mut small = file.read_at(0, vec![0u8; 8]);
+    match poll_fut(&mut small) {
+        Poll::Ready((Err(e), _)) => assert!(e.to_string().contains("smaller than")),
+        _ => assert!(false, "expected rejection"),
+    }
+
+    // Explicit close (asynchronous path).
+    close_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let mut close = file.close();
+    assert!(poll_fut(&mut close).is_pending());
+    push_cqe(&cqes, 0, Ok(0));
+    dispatch(&driver);
+    ready(poll_fut(&mut close), "close completed").expect("close ok");
+}
+
+#[test]
+fn file_write_inline_done() {
+    let mock = MockEngine::new();
+    mock.write_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(3)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("h.bin");
+    let file = handle.create(&path).expect("create");
+    let mut write = file.write_at(0, b"abc");
+    ready(poll_fut(&mut write), "write completed").expect("write ok");
+}
+
+#[test]
+fn file_read_cqe_error_surfaces() {
+    let mock = MockEngine::new();
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Pending));
+    let (driver, cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver.clone());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("g.bin");
+    std::fs::write(&path, b"x").expect("seed");
+    let file = handle.open(&path).expect("open");
+
+    let mut read = file.read_at(0, vec![0u8; 64]);
+    assert!(poll_fut(&mut read).is_pending());
+    push_cqe(&cqes, 0, Err(io::Error::from_raw_os_error(5)));
+    dispatch(&driver);
+    match poll_fut(&mut read) {
+        Poll::Ready((Err(e), _)) => assert_eq!(e.raw_os_error(), Some(5)),
+        _ => assert!(false, "expected read error"),
+    }
+    drop(file);
+}
+
+#[test]
+fn debug_impls_and_accessors() {
+    let mock = MockEngine::new();
+    mock.connect_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok((7, EnginePoll::Done(0))));
+    mock.read_scripts
+        .lock()
+        .expect("q")
+        .push_back(Ok(EnginePoll::Done(0)));
+    let (driver, _cqes) = driver_with(mock);
+    let handle = DriverHandle::new(driver);
+
+    let listener = handle
+        .bind("127.0.0.1:0".parse().expect("addr"))
+        .expect("bind");
+    assert!(listener.fd() >= 0);
+    assert!(format!("{listener:?}").contains("Listener"));
+    let mut accept = listener.accept();
+    assert!(format!("{accept:?}").contains("Accept"));
+
+    let conn = connect_inline(&handle);
+    assert!(format!("{conn:?}").contains("Connected"));
+    let mut read = conn.read_owned(vec![0u8; 64]);
+    assert!(format!("{read:?}").contains("ReadOwned"));
+    let _ = poll_fut(&mut read);
+    drop(accept);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("fmt.bin");
+    let file = handle.create(&path).expect("create");
+    assert!(format!("{file:?}").contains("File"));
+    let mut fr = file.read_at(0, vec![0u8; 64]);
+    assert!(format!("{fr:?}").contains("FileRead"));
+    let _ = poll_fut(&mut fr);
+    let mut fw = file.write_at(0, b"x");
+    assert!(format!("{fw:?}").contains("FileWrite"));
+    let _ = poll_fut(&mut fw);
 }
