@@ -506,6 +506,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-pure",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

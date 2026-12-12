@@ -13,7 +13,7 @@ proof.
 |---|---|---|---|---|---|
 | exec-core | executor-kit | builds (CI) + runtime-tested on Node | builds (CI) | yes, executor-only | no IO; parking and threads are target-gated away (idle yields to the host); timers unsupported on browser wasm (`Instant` absent), WASI has a clock but the wasm idle path is conservative. tests/wasm.rs runs 5 tests on Node (spawn/yield/block_on, inline blocking, Notify, metrics) |
 | exec-driver | executor-kit | builds (CI) | builds (CI) | file IO on WASI only | split: native io_uring module vs wasm module; browser wasm has no fds and WASI preview1 has no connect/bind, so the wasm lane is `WasiFile` (stable seek + read/write) and no sockets |
-| exec-tls | executor-kit | builds (CI) | builds (CI) | with a pure-Rust provider | ring is native-only (`cfg(not(wasm))`); on wasm the consumer installs a provider (e.g. `rustls-pure`) and browser wasm needs `rustls-pki-types/web` (already wired) |
+| exec-tls | executor-kit | builds (CI) + runtime-tested on Node | builds (CI) | yes, with the pure-Rust provider | ring is native-only (`cfg(not(wasm))`); tests/wasm.rs installs `rustls-pure` via `install_wasm_provider` and completes a real handshake + echo under Node |
 | exec-compat | executor-kit | builds (CI) | builds (CI) | no | tokio's runtime has no meaningful wasm behavior; the crate hosts tokio *on native* |
 | exec-macros | executor-kit | n/a (proc macro) | n/a | yes, indirectly | runs on the host at compile time; output supports whatever `exec_core` supports |
 | http-kit | http-kit | builds (CI) | builds | yes, fully | zero dependencies, no IO: parsing, responses and routing are plain data |
@@ -40,5 +40,6 @@ proof.
    is in CI (compile-only is not proof).
 2. sql-kit pool on wasm: a single-threaded pool variant (`RefCell`) is the
    clean fix if a wasm consumer appears.
-3. exec-tls on browser wasm has no runtime test: providers exist, but until
-   a wasm test runner exercises the handshake it is build-verified only.
+3. exec-tls on browser wasm is runtime-tested now (in-memory handshake with
+   the pure-Rust provider under Node); a WASI runtime runner (wasmtime) is
+   still absent locally, so WASI stays build-verified only.
