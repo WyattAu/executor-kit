@@ -57,13 +57,13 @@ PLAN.md tracks milestones; the current state:
 
 ## Docs
 
-- `ARCHITECTURE.md` — why this exists and how the layers split
-- `docs/adr/0001-estate-runtime-lane.md` — the build-vs-adopt decision
-- `docs/comparison.md` — verified competitor matrix (Rust + Go + C++ frames)
-- `docs/roadmap.md` — gap-driven sprint plan (22 gaps, 8 sprints)
-- `docs/vane-migration.md` — consumer migration plan (staged, gated)
-- `docs/wasm.md` — wasm compatibility matrix (verified per crate)
-- `PLAN.md` — milestone ledger (resumable)
-- `REQUIREMENTS.md` — acceptance criteria per milestone
+- `ARCHITECTURE.md`: why this exists and how the layers split
+- `docs/adr/0001-estate-runtime-lane.md`: the build-vs-adopt decision
+- `docs/comparison.md`: verified competitor matrix (Rust + Go + C++ frames)
+- `docs/roadmap.md`: gap-driven sprint plan (22 gaps, 8 sprints)
+- `docs/vane-migration.md`: consumer migration plan (staged, gated)
+- `docs/wasm.md`: wasm compatibility matrix (verified per crate)
+- `PLAN.md`: milestone ledger (resumable)
+- `REQUIREMENTS.md`: acceptance criteria per milestone
 
 [`uring-kit`]: https://crates.io/crates/uring-kit
