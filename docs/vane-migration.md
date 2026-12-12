@@ -20,17 +20,21 @@ migration: `vane-tls` keeps policy/config (it is the production one),
 `exec-tls` keeps the step-driven executor adapter; the adapter takes a
 `rustls::ClientConfig`/`ServerConfig` built by whoever owns policy.
 
-## Stage 1: auxiliary tasks (adopt now, low risk)
+## Stage 1: auxiliary tasks (investigated 2026-12-12: little to migrate)
 
-Keep the session loop; adopt `exec-core` for everything beside it:
+Keep the session loop; adopt `exec-core` only where real auxiliary work
+exists. Investigation of vane-kernel found **no blocking work in the
+worker paths** (it is purpose-built non-blocking: no `thread::spawn`, no
+blocking fs; every hit for "blocking" is a nonblocking-socket comment).
+So stage 1 is a no-op today, by evidence rather than by choice.
 
-- timers: `sleep`/`timeout` for deadlines (replaces bespoke deadline handling)
-- `spawn_blocking` for certificate reloads, DNS, fs
-- `Metrics` counters alongside vane's own registry (one idle thread runs a
-  small executor; the worker loop stays untouched)
+Adopt exec-core at these points when they appear:
+- certificate reload / key parsing (blocking fs + crypto) in vane-tls
+- DNS resolution before upstream connects
+- deadline handling, if it grows beyond the worker's own timer bookkeeping
 
-Gate: vane's existing tests and bench unchanged; the executor thread costs
-one core unless multiplexed onto the worker's idle time.
+Gate: vane's existing tests and bench unchanged; any executor thread
+costs one core unless multiplexed onto the worker's idle time.
 
 ## Stage 2: engine unification (adopt when convenient)
 
