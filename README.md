@@ -63,6 +63,7 @@ PLAN.md tracks milestones; the current state:
 - `docs/roadmap.md`: gap-driven sprint plan (22 gaps, 8 sprints)
 - `docs/vane-migration.md`: consumer migration plan (staged, gated)
 - `docs/wasm.md`: wasm compatibility matrix (verified per crate)
+- `docs/wasm-estate.md`: estate-wide wasm portability inventory and recipe
 - `PLAN.md`: milestone ledger (resumable)
 - `REQUIREMENTS.md`: acceptance criteria per milestone
 

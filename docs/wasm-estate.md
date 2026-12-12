@@ -1,0 +1,69 @@
+# wasm portability across the estate
+
+**Verdict**: most of the estate is portable at the edges. Four dependency
+classes need adaptation (provider, transport, clock, entropy), one is
+impossible by nature (kernel IO), and two are not worth porting (C crypto
+forks, runtime internals). "Porting" almost never means rewriting a
+library: it means making its edges target-selectable.
+
+Inventory verified 2026-12-12 by grepping every `Cargo.toml` under
+`~/dev/src/github.com/WyattAu` (261 repos with a manifest, build dirs
+excluded), counting repos per dependency class.
+
+## Inventory
+
+| Dependency | Repos | wasm class |
+|---|---|---|
+| tokio | 116 | threads/parking runtime |
+| axum | 56 | socket-bound server (protocol itself portable) |
+| rustls | 34 | crypto provider |
+| getrandom | 30 | entropy |
+| rusqlite | 30 | C-backed data lib |
+| sqlx | 25 | socket-bound client (codec portable) |
+| ring | 24 | crypto provider with asm |
+| hyper | 15 | socket-bound server |
+| io-uring | 8 | kernel IO |
+| openssl | 4 | C crypto |
+| mio | 4 | kernel IO (readiness) |
+
+## Classes and what to do
+
+| Class | Can we port it? | How |
+|---|---|---|
+| Kernel IO (io-uring, mio) | No: wasm has no fds | Adapt at the edge: WASI file IO, WASI p2 sockets when std exposes them (exec-driver already splits native/wasm) |
+| Crypto provider (ring, openssl) | Not by porting the C | Swap the provider: exec-tls target-splits rustls (ring native, rustls-pure on wasm); ADR-0005 refuses an OpenSSL fork |
+| Threads/parking (tokio, thread pools) | Not as-is | Executor lane: exec-core compiles and runs for wasm (yield-to-host idle, inline blocking); exec-compat hosts tokio natively only |
+| Clock (`Instant`) | Yes, trivial | web-time (`rustls-pki-types/web`, already wired) or the WASI clock |
+| Entropy (getrandom) | Yes, feature flag | `wasm_js` on browser wasm; WASI provides randomness |
+| Socket-bound clients (sqlx, hyper, axum) | Partly | The codec/protocol crates are portable (sql-kit, http-kit); the transport must become fetch/WebSocket on browser wasm |
+| C-backed data (rusqlite) | Yes, either way | Compile the C to wasm (clang wasm target) or use a pure-Rust equivalent (estate sqlite-btree is one) |
+| Proc macros / build scripts | n/a | Host-only by nature: no port needed |
+
+## The estate recipe (proven in executor-kit)
+
+1. Target-split dependencies: `[target.'cfg(target_family = "wasm")'.dependencies]`
+   for provider/clock/entropy features, non-wasm for the FFI substrate.
+2. Keep the contract crate platform-neutral (exec-core's `Driver` trait,
+   sql-kit's `Transport`, http-kit's protocol core).
+3. Push FFI into the lowest crate (uring-kit) and cfg the consumer.
+4. Prove it: build both targets in CI, and run tests where a runner exists
+   (Node for browser wasm, wasmtime for WASI).
+
+## What already works (this session)
+
+- exec-core, exec-tls, exec-driver, exec-compat, exec-macros: build on
+  both wasm targets; exec-core and exec-tls runtime-tested on Node,
+  exec-core runtime-tested on wasmtime.
+- http-kit, sql-kit, mcp-kit-core: build on both targets (protocol cores).
+- uring-kit: Linux by declaration (the FFI substrate), readiness engine
+  covers non-Linux hosts.
+
+## Suggested order for the rest of the estate
+
+1. Trivial wins: add the clock/entropy feature flags to any crate that
+   fails only on `getrandom`/`Instant` (the majority of the 30+30 repos).
+2. Protocol-first splits: for sqlx/hyper/axum users, separate the
+   protocol code from the transport, then plug a wasm transport.
+3. Executor lane: services that only need scheduling move to exec-core.
+4. Leave alone: ring/openssl consumers (swap providers when a wasm build
+   is actually needed), io-uring/mio code (no fds).
