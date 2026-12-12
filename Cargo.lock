@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "exec-compat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "exec-core",
  "tokio",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "exec-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "criterion",
  "exec-macros",
@@ -470,7 +470,7 @@ dependencies = [
 
 [[package]]
 name = "exec-driver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "exec-core",
  "exec-tls",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "exec-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "exec-tls"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "rustls",

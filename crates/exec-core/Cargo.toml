@@ -1,6 +1,6 @@
 [package]
 name = "exec-core"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -20,7 +20,7 @@ loom = []
 macros = ["dep:exec-macros"]
 
 [dependencies]
-exec-macros = { path = "../exec-macros", version = "0.1.0", optional = true }
+exec-macros = { path = "../exec-macros", version = "0.2.0", optional = true }
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.80"

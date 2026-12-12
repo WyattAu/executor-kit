@@ -1,6 +1,6 @@
 [package]
 name = "exec-driver"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -10,8 +10,8 @@ keywords = ["io-uring", "async", "runtime", "linux"]
 categories = ["asynchronous", "os::linux-apis"]
 
 [dependencies]
-exec-core = { path = "../exec-core", version = "0.1.0" }
-exec-tls = { path = "../exec-tls", version = "0.1.0", optional = true }
+exec-core = { path = "../exec-core", version = "0.2.0" }
+exec-tls = { path = "../exec-tls", version = "0.2.0", optional = true }
 
 # The io_uring substrate is Linux-only; wasm builds get the WASI file
 # lane (src/wasm.rs) instead.
