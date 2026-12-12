@@ -10,11 +10,12 @@ Status: `todo` / `doing` / `done` / `blocked`.
 | M0.2 | fmt + clippy + commit + push + estate.yml registration | done | github.com/WyattAu/executor-kit live; estate.yml c54ac7f; CI green on 7789208 |
 | M1a | Server basics: bind/accept | done | DriverHandle::bind + Listener/Accept over Engine::add_listener/accept; listener entry persists across orphaned CQEs (bug caught by test); 24 driver tests |
 | M1b | Cancellation (IORING_OP_ASYNC_CANCEL) | blocked | uring-kit Engine has no cancel method; needs an upstream uring-kit addition first |
+| M1f | File IO | done | `DriverHandle::open/create`, `File` with positional `read_at`/`write_at`/`close` (FileRead/FileWrite over the completion slab); uring-kit 0.1.9 read_at/write_at; kernel test (write at offset 128, read back 300 bytes) |
 | M1c | Timer wheel + sleep/timeout | done | deadline-ordered wheel in exec-core; idle wait capped at next deadline (driver tick or condvar timeout); 6 tests (ordering, wake, cancel-safe timeout) |
 | M1d | spawn_blocking (bounded pool) | done | exec-core blocking pool (lazy workers, cap 4, shutdown on executor drop); 4 tests |
 | M1e | Owned-local (non-Send) tasks | blocked | std `Wake` requires Send+Sync for `Arc<W>`; a !Send waker needs raw-waker construction (M3, unsafe) |
 | M2a | wasm lane (exec-core) | done | target-gated idle/park/blocking (no parking or threads on wasm; timers unsupported on wasm32-unknown-unknown, documented); `cargo check --target wasm32-unknown-unknown` clean; CI job added |
-| M2b | mio/epoll fallback driver | **doing (push blocked)** | MioEngine landed in uring-kit (844cb40, feature `mio`, tested there). exec-driver hookup is one `from_parts` call but waits for the next uring-kit release (crates.io is 0.1.6, no MioEngine) |
+| M2b | mio/epoll fallback driver | done | MioEngine in uring-kit (published 0.1.9); exec-driver feature `mio-fallback` + `DriverHandle::new_mio`; kernel-tested: connect/write/read/close and accept/serving a std client (tests/mio_echo.rs) |
 | M2c | compio-driver backstop | done | ADR-0003: defer with explicit triggers (Windows consumer, fs-IO need, polling platform); no bench run (OpCode surface is unsafe-internal; decision is platform-driven) |
 | M2d | TLS layer | done | exec-tls: step-driven rustls layer over a non-blocking Duplex (executor-agnostic); CA+EE fixtures; in-memory handshake, echo, close_notify EOF tests |
 | M2e | Async adapter: exec-tls over Connected | done | ReadOwned (owned-buffer read), DuplexOps bridge (in-flight ops per future), TlsHandshake/TlsConnected/TlsWrite/TlsRead/TlsClose; loopback TLS echo over io_uring green. Debugged: WriteAll double-submit (missing in-flight flag + double take_result), handshake resolving with unflushed records, feed discarding unconsumed TLS bytes |

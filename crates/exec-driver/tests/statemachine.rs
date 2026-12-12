@@ -94,6 +94,10 @@ impl Engine for MockEngine {
         false
     }
 
+    fn file_table_size(&self) -> u32 {
+        0
+    }
+
     fn read(&mut self, _token: Token, _fd: RawFd, _slot: u32) -> io::Result<EnginePoll> {
         match pop_opt(&self.read_scripts) {
             Some(Ok(poll)) => Ok(poll),

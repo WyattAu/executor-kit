@@ -349,6 +349,30 @@ impl DriverHandle {
         })
     }
 
+    /// Opens `path` for reading (the open itself is a blocking syscall;
+    /// all IO after it is asynchronous).
+    ///
+    /// # Errors
+    /// Open failure.
+    pub fn open(&self, path: &std::path::Path) -> io::Result<File> {
+        let file = std::fs::File::open(path)?;
+        Ok(File::new(Arc::clone(&self.0), file))
+    }
+
+    /// Creates/truncates `path` for writing (blocking open).
+    ///
+    /// # Errors
+    /// Open failure.
+    pub fn create(&self, path: &std::path::Path) -> io::Result<File> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        Ok(File::new(Arc::clone(&self.0), file))
+    }
+
     /// Binds a TCP listener on `addr` and registers it with the ring.
     /// The returned [`Listener`] accepts connections; dropping it retires
     /// the listener (fire-and-forget close, like [`Connected`]).
@@ -378,6 +402,23 @@ impl DriverHandle {
             key,
             local_addr,
         })
+    }
+
+    /// Readiness-backed driver (epoll/kqueue via mio) for hosts without
+    /// io_uring. Same op futures; vectored IO and splice are unsupported
+    /// there (documented in uring-kit's MioEngine).
+    ///
+    /// # Errors
+    /// mio poll creation failure.
+    #[cfg(feature = "mio-fallback")]
+    pub fn new_mio(pool_capacity: usize, buf_size: usize) -> io::Result<Self> {
+        let pool = BufferPool::new(pool_capacity, buf_size)
+            .expect("registered buffer pool allocation failed");
+        let engine = uring_kit::mio_engine::MioEngine::new(&pool)?;
+        Ok(Self(Arc::new(Mutex::new(UringDriver::from_parts(
+            Box::new(engine),
+            pool,
+        )))))
     }
 }
 
@@ -546,7 +587,9 @@ impl Drop for Connected {
         let mut driver = self.driver.lock().expect("driver mutex poisoned");
         if let Some(key) = driver.alloc() {
             let token = driver.token(Op::Close, 0, key);
-            let _ = driver.engine.close(token, self.fd);
+            if let Ok(EnginePoll::Done(_)) = driver.engine.close(token, self.fd) {
+                driver.free_key(key); // inline close (readiness backend)
+            }
         }
     }
 }
@@ -1108,6 +1151,335 @@ impl Future for ReadOwned {
                 this.key = INVALID_KEY;
                 this.buf = Some(buf);
                 Poll::Ready((Err(e), Vec::new()))
+            }
+        }
+    }
+}
+
+/// An open file owned by the driver: positional IO routed through the ring.
+pub struct File {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+}
+
+impl std::fmt::Debug for File {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("File").field("fd", &self.fd).finish()
+    }
+}
+
+impl File {
+    fn new(driver: Arc<Mutex<UringDriver>>, file: std::fs::File) -> Self {
+        Self {
+            driver,
+            fd: file.into_raw_fd(),
+        }
+    }
+
+    /// The kernel file descriptor.
+    #[must_use]
+    pub fn fd(&self) -> RawFd {
+        self.fd
+    }
+
+    /// Positional read of up to `buf.len()` bytes at `offset`; the buffer
+    /// comes back with the result. Requires `buf.len()` >= one pool chunk.
+    pub fn read_at(&self, offset: u64, buf: Vec<u8>) -> FileRead {
+        FileRead {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            file_offset: offset,
+            buf: Some(buf),
+            slot: None,
+            key: INVALID_KEY,
+            submitted: false,
+        }
+    }
+
+    /// Positional write of all `data` at `offset`, chunked by pool size.
+    pub fn write_at(&self, offset: u64, data: &[u8]) -> FileWrite {
+        FileWrite {
+            driver: Arc::clone(&self.driver),
+            fd: self.fd,
+            data: data.to_vec(),
+            written: 0,
+            file_offset: offset,
+            slot: None,
+            key: INVALID_KEY,
+            submitted: false,
+        }
+    }
+
+    /// Closes the file (asynchronous fd retirement, like sockets).
+    pub fn close(self) -> Close {
+        let file = std::mem::ManuallyDrop::new(self);
+        Close {
+            driver: Arc::clone(&file.driver),
+            fd: file.fd,
+            key: INVALID_KEY,
+            submitted: false,
+        }
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if let Some(key) = driver.alloc() {
+            let token = driver.token(Op::Close, 0, key);
+            if let Ok(EnginePoll::Done(_)) = driver.engine.close(token, self.fd) {
+                driver.free_key(key); // inline close (readiness backend)
+            } // otherwise the CQE path frees
+        }
+    }
+}
+
+/// Future for [`File::read_at`].
+pub struct FileRead {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    file_offset: u64,
+    buf: Option<Vec<u8>>,
+    slot: Option<u32>,
+    key: usize,
+    submitted: bool,
+}
+
+impl std::fmt::Debug for FileRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileRead").field("fd", &self.fd).finish()
+    }
+}
+
+impl Drop for FileRead {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if self.key == INVALID_KEY {
+            driver.free_key(self.key);
+        } else if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+            state.waker = None;
+        }
+    }
+}
+
+impl Future for FileRead {
+    type Output = (io::Result<usize>, Vec<u8>);
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        let buf = this.buf.take().unwrap_or_default();
+        if this.submitted {
+            if let Some(res) = driver.take_result(this.key) {
+                return match res {
+                    Ok(n) => {
+                        let n = n as usize;
+                        let mut out = buf;
+                        if n > 0 {
+                            let src = driver.pool.slot(this.slot.expect("slot held"));
+                            let cap = out.len().min(n);
+                            match out.get_mut(..cap) {
+                                Some(dst) => {
+                                    dst.copy_from_slice(src.get(..cap).expect("within pool buffer"))
+                                }
+                                None => {
+                                    driver.free_key(this.key);
+                                    this.key = INVALID_KEY;
+                                    return Poll::Ready((
+                                        Err(io::Error::other("kernel read exceeds buffer")),
+                                        Vec::new(),
+                                    ));
+                                }
+                            }
+                        }
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        Poll::Ready((Ok(n), out))
+                    }
+                    Err(e) => {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        Poll::Ready((Err(e), Vec::new()))
+                    }
+                };
+            }
+            driver.register_waker(this.key, cx.waker());
+            this.buf = Some(buf);
+            return Poll::Pending;
+        }
+        let slot = driver
+            .pool
+            .take()
+            .expect("registered buffer pool exhausted");
+        this.slot = Some(slot);
+        if buf.len() < driver.pool.buf_size() {
+            driver.pool.release(slot);
+            this.slot = None;
+            this.buf = Some(buf);
+            return Poll::Ready((
+                Err(io::Error::other(
+                    "file read buffer smaller than one pool chunk",
+                )),
+                Vec::new(),
+            ));
+        }
+        let key = driver.alloc().expect("in-flight operation table exhausted");
+        this.key = key;
+        driver.stage_slot(key, slot);
+        let token = driver.token(Op::Read, slot, key);
+        match driver
+            .engine
+            .read_at(token, this.fd, slot, this.file_offset)
+        {
+            Ok(EnginePoll::Done(n)) => {
+                let n = n as usize;
+                let mut out = buf;
+                if n > 0 {
+                    let src = driver.pool.slot(slot);
+                    let cap = out.len().min(n);
+                    if let Some(dst) = out.get_mut(..cap) {
+                        dst.copy_from_slice(src.get(..cap).expect("within pool buffer"));
+                    }
+                }
+                driver.free_key(key);
+                this.key = INVALID_KEY;
+                Poll::Ready((Ok(n), out))
+            }
+            Ok(EnginePoll::Pending) => {
+                this.submitted = true;
+                this.buf = Some(buf);
+                driver.register_waker(key, cx.waker());
+                Poll::Pending
+            }
+            Err(e) => {
+                driver.free_key(key);
+                this.key = INVALID_KEY;
+                this.buf = Some(buf);
+                Poll::Ready((Err(e), Vec::new()))
+            }
+        }
+    }
+}
+
+/// Future for [`File::write_at`].
+pub struct FileWrite {
+    driver: Arc<Mutex<UringDriver>>,
+    fd: RawFd,
+    data: Vec<u8>,
+    written: usize,
+    file_offset: u64,
+    slot: Option<u32>,
+    key: usize,
+    submitted: bool,
+}
+
+impl std::fmt::Debug for FileWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileWrite").field("fd", &self.fd).finish()
+    }
+}
+
+impl Drop for FileWrite {
+    fn drop(&mut self) {
+        let mut driver = self.driver.lock().expect("driver mutex poisoned");
+        if self.key == INVALID_KEY {
+            driver.free_key(self.key);
+        } else if let Some(Some(state)) = driver.ops.get_mut(self.key) {
+            state.waker = None;
+        }
+    }
+}
+
+impl Future for FileWrite {
+    type Output = io::Result<()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut driver = this.driver.lock().expect("driver mutex poisoned");
+        loop {
+            if this.written == this.data.len() {
+                driver.free_key(this.key);
+                this.key = INVALID_KEY;
+                return Poll::Ready(Ok(()));
+            }
+            if let Some(res) = driver.take_result(this.key) {
+                this.submitted = false;
+                match res {
+                    Ok(0) => {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        return Poll::Ready(Err(io::Error::other("zero-byte file write")));
+                    }
+                    Ok(n) => {
+                        this.written += n as usize;
+                        this.file_offset += u64::from(n);
+                        continue;
+                    }
+                    Err(e) => {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        return Poll::Ready(Err(e));
+                    }
+                }
+            }
+            if this.submitted {
+                driver.register_waker(this.key, cx.waker());
+                return Poll::Pending;
+            }
+            let slot = match this.slot {
+                Some(slot) => slot,
+                None => {
+                    let slot = driver
+                        .pool
+                        .take()
+                        .expect("registered buffer pool exhausted");
+                    this.slot = Some(slot);
+                    slot
+                }
+            };
+            if this.key == INVALID_KEY {
+                let key = driver.alloc().expect("in-flight operation table exhausted");
+                this.key = key;
+            }
+            driver.stage_slot(this.key, slot);
+            let remaining = this.data.len() - this.written;
+            let chunk = remaining.min(driver.pool.buf_size());
+            {
+                let src = this
+                    .data
+                    .get(this.written..this.written + chunk)
+                    .expect("chunk within data");
+                let dst = driver
+                    .pool
+                    .slot_mut(slot)
+                    .get_mut(..chunk)
+                    .expect("chunk within pool buffer");
+                dst.copy_from_slice(src);
+            }
+            let token = driver.token(Op::Write, slot, this.key);
+            match driver
+                .engine
+                .write_at(token, this.fd, slot, chunk, this.file_offset)
+            {
+                Ok(EnginePoll::Done(n)) => {
+                    if n == 0 {
+                        driver.free_key(this.key);
+                        this.key = INVALID_KEY;
+                        return Poll::Ready(Err(io::Error::other("zero-byte file write")));
+                    }
+                    this.written += n as usize;
+                    this.file_offset += u64::from(n);
+                }
+                Ok(EnginePoll::Pending) => {
+                    this.submitted = true;
+                    driver.register_waker(this.key, cx.waker());
+                    return Poll::Pending;
+                }
+                Err(e) => {
+                    driver.free_key(this.key);
+                    this.key = INVALID_KEY;
+                    return Poll::Ready(Err(e));
+                }
             }
         }
     }

@@ -22,9 +22,12 @@ uring-kit.workspace = true
 default = []
 # Async TLS over connected sockets (exec-tls state machines on this driver).
 tls = ["dep:exec-tls"]
+# Readiness fallback engine (epoll/kqueue via mio) for non-Linux hosts.
+mio-fallback = ["uring-kit/mio"]
 
 [dev-dependencies]
 libc = "0.2"
+tempfile = "3"
 
 # Same posture as exec-core: the FFI boundary lives one layer down in
 # uring-kit; this crate is pure safe code over its `Engine` trait.
