@@ -8,6 +8,7 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch: # manual dry-run of the release gates
 
 permissions:
   contents: read
@@ -29,6 +30,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: tag matches crate versions
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           tag="${GITHUB_REF_NAME#v}"
           for toml in crates/*/Cargo.toml; do
@@ -41,7 +43,8 @@ jobs:
 
       - name: supply-chain gates
         run: |
-          cargo install --locked cargo-deny cargo-audit
+          cargo install --locked cargo-deny
+          cargo install --locked cargo-audit
           cargo deny check
           cargo audit
 
@@ -49,11 +52,17 @@ jobs:
         run: |
           cargo install --locked cargo-cyclonedx
           cargo cyclonedx --format json
+          # Collect wherever cargo-cyclonedx wrote them (naming has
+          # changed across versions) into one attested directory.
+          mkdir -p sboms
+          find crates -name '*.cdx.json' -exec cp {} sboms/ \;
+          test -n "$(ls -A sboms)" || { echo "::error::no SBOM produced"; exit 1; }
+          ls -la sboms/
 
       - name: attest SBOM
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: "crates/*/sbom.json"
+          subject-path: "sboms/*"
 
       - name: publish (skips when unarmed)
         env:
