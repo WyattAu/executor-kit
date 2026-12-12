@@ -205,6 +205,13 @@ impl Shared {
         self.ready.pop()
     }
 
+    /// wasm has no parking primitive: yielding to the host is the idle
+    /// action (the caller re-checks the timer each round).
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn park_until_work_timeout(&self, _dur: std::time::Duration) {
+        std::thread::yield_now();
+    }
+
     /// Parks the driving thread for at most `dur` (timer-capped idle).
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn park_until_work_timeout(&self, dur: std::time::Duration) {

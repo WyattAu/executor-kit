@@ -11,7 +11,7 @@ proof.
 
 | Crate | Repo | Browser wasm | WASI | Usable there? | Why |
 |---|---|---|---|---|---|
-| exec-core | executor-kit | builds (CI) + runtime-tested on Node | builds (CI) + runtime-tested on wasmtime | yes, executor-only | no IO; parking and threads are target-gated away (idle yields to the host); timers unsupported on browser wasm (`Instant` absent), WASI has a clock but the wasm idle path is conservative. tests/wasm.rs runs 5 tests on Node (spawn/yield/block_on, inline blocking, Notify, metrics) |
+| exec-core | executor-kit | builds (CI) + runtime-tested on Node | builds (CI) + runtime-tested on wasmtime | yes, executor-only | no IO; parking and threads are target-gated away (idle yields to the host); timers on browser wasm need the `wasm-clock` feature (web-time); the idle path then polls instead of parking. tests/wasm.rs runs 5 tests on Node (spawn/yield/block_on, inline blocking, Notify, metrics) |
 | exec-driver | executor-kit | builds (CI) | builds (CI) | file IO on WASI only | split: native io_uring module vs wasm module; browser wasm has no fds and WASI preview1 has no connect/bind, so the wasm lane is `WasiFile` (stable seek + read/write) and no sockets |
 | exec-tls | executor-kit | builds (CI) + runtime-tested on Node | builds (CI) | yes, with the pure-Rust provider | ring is native-only (`cfg(not(wasm))`); tests/wasm.rs installs `rustls-pure` via `install_wasm_provider` and completes a real handshake + echo under Node |
 | exec-compat | executor-kit | builds (CI) | builds (CI) | no | tokio's runtime has no meaningful wasm behavior; the crate hosts tokio *on native* |
@@ -35,9 +35,9 @@ proof.
 
 ## Remaining gaps and their fixes
 
-1. exec-core timers on WASI: `Instant` exists there, so a
-   `cfg(target_os = "wasi")` timer path is possible once a WASI test runner
-   is in CI (compile-only is not proof).
+1. exec-core timers: browser wasm via the `wasm-clock` feature (runtime-
+   tested on Node, 6 tests); WASI has `Instant` natively but its idle path
+   is conservative until a WASI timer test exists.
 2. sql-kit pool on wasm: a single-threaded pool variant (`RefCell`) is the
    clean fix if a wasm consumer appears.
 3. exec-tls on browser wasm is runtime-tested (in-memory handshake with the

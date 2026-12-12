@@ -26,6 +26,7 @@
 
 pub use driver::Driver;
 pub mod blocking;
+mod clock;
 pub mod driver;
 pub mod sync;
 mod task;
@@ -43,8 +44,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
+
+#[cfg(any(not(target_family = "wasm"), feature = "wasm-clock"))]
+use clock::Instant;
 
 use task::{MainWake, Shared, Task, TaskFuture};
 
@@ -208,7 +210,7 @@ impl Executor {
     /// One idle pass: fire expired timers, then wait (driver tick or
     /// condvar park) capped at the next deadline, then fire again. Timer
     /// wakers wake tasks through the normal ready queue.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(any(not(target_family = "wasm"), feature = "wasm-clock"))]
     fn idle(&mut self) {
         let now = Instant::now();
         self.timer.fire_expired(now);
@@ -226,10 +228,9 @@ impl Executor {
         self.timer.fire_expired(Instant::now());
     }
 
-    /// wasm: no clock (on `wasm32-unknown-unknown`), no parking: drive
-    /// non-blocking backend work once, then yield to the host. Timers are
-    /// unsupported in this lane (documented in ARCHITECTURE.md).
-    #[cfg(target_family = "wasm")]
+    /// wasm without a clock: no timers, no parking. Drive non-blocking
+    /// backend work once, then yield to the host.
+    #[cfg(all(target_family = "wasm", not(feature = "wasm-clock")))]
     fn idle(&mut self) {
         if let Some(driver) = &self.driver {
             driver

@@ -4,10 +4,10 @@
 //! the inline blocking bridge, Notify and metrics.
 #![cfg(target_os = "wasi")]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
-use exec_core::{Executor, Notify, yield_now};
+use exec_core::{yield_now, Executor, Notify};
 
 #[test]
 fn executor_runs_tasks_on_wasi() {

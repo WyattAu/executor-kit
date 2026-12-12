@@ -6,8 +6,9 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use exec_core::{yield_now, Executor, Notify};
+use exec_core::{sleep, timeout, yield_now, Elapsed, Executor, Notify};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 #[wasm_bindgen_test]
@@ -77,4 +78,22 @@ fn metrics_count_on_wasm() {
     assert_eq!(m.tasks_spawned, 1);
     assert_eq!(m.tasks_completed, 1);
     assert!(m.polls >= 2);
+}
+
+#[cfg(feature = "wasm-clock")]
+#[wasm_bindgen_test]
+fn timers_run_on_wasm_with_the_web_clock() {
+    let mut ex = Executor::new();
+    // sleep completes
+    let out = ex.block_on(timeout(
+        Duration::from_secs(5),
+        sleep(Duration::from_millis(1)),
+    ));
+    assert!(out.is_ok(), "sleep must complete before the timeout");
+    // and a stalled future times out
+    let out = ex.block_on(timeout(
+        Duration::from_millis(5),
+        std::future::pending::<()>(),
+    ));
+    assert_eq!(out, Err(Elapsed));
 }
