@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/WyattAu/executor-kit"
 
 [workspace.dependencies]
-uring-kit = "0.1.6"
+uring-kit = "0.2"
 
 # ---------------------------------------------------------------------------
 # Release profile canon (OMNI-CORE): lto=thin, codegen-units=1, strip=true;

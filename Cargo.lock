@@ -1473,10 +1473,11 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "uring-kit"
-version = "0.1.9"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72d4fe3c1222ce440ef14ef76eeee56e4016d6b58a61bb62c1d785bb65e02957"
+checksum = "e7002b11a9bc9c9c7bb6fccde3e39e9f0650f2ce1927d257d1b792b5a11b5417"
 dependencies = [
+ "estate-engine-core",
  "hash-fast",
  "io-uring",
  "libc",

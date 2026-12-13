@@ -98,6 +98,10 @@ impl Engine for MockEngine {
         0
     }
 
+    fn accept_allocates(&self) -> bool {
+        false
+    }
+
     fn read(&mut self, _token: Token, _fd: RawFd, _slot: u32) -> io::Result<EnginePoll> {
         match pop_opt(&self.read_scripts) {
             Some(Ok(poll)) => Ok(poll),
@@ -154,7 +158,7 @@ impl Engine for MockEngine {
         &mut self,
         _token: Token,
         _fd: RawFd,
-        _iovs: Box<[libc::iovec]>,
+        _iovs: Box<[engine_core::IoVec]>,
     ) -> io::Result<EnginePoll> {
         Err(exhausted())
     }
@@ -163,7 +167,7 @@ impl Engine for MockEngine {
         &mut self,
         _token: Token,
         _fd: RawFd,
-        _iovs: Box<[libc::iovec]>,
+        _iovs: Box<[engine_core::IoVec]>,
     ) -> io::Result<EnginePoll> {
         Err(exhausted())
     }

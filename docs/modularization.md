@@ -54,9 +54,9 @@ Progress (2026-12-13): step 1 done: `engine-core` exists (package
 `estate-engine-core`, lib `engine_core`, on crates.io 0.1.0) with the
 contract, `IoVec` as the neutral vector (repr(C),
 size-asserted against libc::iovec) and a descriptor type that also
-compiles on browser wasm. Step 2 is on uring-kit branch
-`feat/engine-core` (7 suites pass, clippy clean); it waits for the
-concurrent session's local release commits to reach main before merging.
+compiles on browser wasm. Step 2 is done: uring-kit 0.2.0 is published consuming
+`estate-engine-core`, and executor-kit builds against it (28 test
+binaries green).
 
 Risk: step 1 is a breaking change to uring-kit's public API (0.2.0), and
 three repos move at once. Do it in one coordinated batch with the
