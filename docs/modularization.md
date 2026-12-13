@@ -50,12 +50,13 @@ three engines (uring, mio, WASI).
    one-off `WasiFile` futures in favor of exec-ops.
 5. Re-run the vane stage-2 spike: its KitAdapter becomes unnecessary.
 
-Progress (2026-12-13): step 1 done: `engine-core` exists and is published to
-GitHub with the contract, `IoVec` as the neutral vector (repr(C),
+Progress (2026-12-13): step 1 done: `engine-core` exists (package
+`estate-engine-core`, lib `engine_core`, on crates.io 0.1.0) with the
+contract, `IoVec` as the neutral vector (repr(C),
 size-asserted against libc::iovec) and a descriptor type that also
-compiles on browser wasm. Step 2 is prepared on uring-kit branch
-`feat/engine-core` (all 46 tests pass); it waits for the concurrent
-session's local release commits to reach main before merging.
+compiles on browser wasm. Step 2 is on uring-kit branch
+`feat/engine-core` (7 suites pass, clippy clean); it waits for the
+concurrent session's local release commits to reach main before merging.
 
 Risk: step 1 is a breaking change to uring-kit's public API (0.2.0), and
 three repos move at once. Do it in one coordinated batch with the
