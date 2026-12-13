@@ -1,6 +1,8 @@
 //! Native io_uring file IO.
 #![cfg(not(target_family = "wasm"))]
 
+use std::sync::{Arc, Mutex};
+
 use exec_core::Executor;
 use exec_driver::{DriverHandle, UringDriver};
 
