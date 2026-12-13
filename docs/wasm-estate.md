@@ -187,7 +187,7 @@ MCP servers are stdio+fs programs, which is exactly WASI p1's shape:
 | mcp-kit-core | [verified] builds; `serve_with` is transport-agnostic |
 | time-kit | [verified] builds for both wasm targets unchanged |
 | filesystem-kit | [verified] builds for wasm32-wasip1; CI wasm leg added |
-| memory-kit | [blocked] rusqlite 0.32 + bundled libsqlite3-sys cannot build for wasm; rusqlite >= 0.38 (sqlite-wasm-rs) is the documented path, an API migration |
+| memory-kit | [verified] browser wasm builds on rusqlite 0.44 (sqlite-wasm-rs); runtime still needs its wasm-bindgen host functions at link time. WASI remains blocked: libsqlite3-sys has no wasip1 C build here |
 | github-kit and other network kits | [expected] socket-bound: WASI p2 |
 
 ### Suggested order
