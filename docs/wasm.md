@@ -43,3 +43,34 @@ proof.
 3. Every wasm row with a runtime is now runtime-tested: exec-core and
    exec-tls under Node (browser wasm) and under wasmtime (WASI). CI installs
    a pinned wasmtime release.
+
+## The platform gate: how it opens
+
+The gate is network IO on wasm. Three independent openings, in order of
+reach:
+
+1. **wasm32-wasip2 (component model, wasi:sockets + wasi:http).** Rust
+   ships the target; the missing piece is std exposing sockets there
+   (tokio already supports wasip2 networking under `tokio_unstable`, and
+   sqlx has wasip2 work in flight, per the 2026 research). When std
+   exposes `TcpStream`, exec-driver gains a wasip2 module: a thin
+   adapter like the WASI file lane, plugged into the existing `Driver`
+   seam. Nothing in our architecture changes; the `Transport` traits in
+   sql-kit and redis-kit already isolate the edge.
+2. **wasi:http / browser fetch (HTTP without sockets).** HTTP clients do
+   not need raw sockets: the browser fetch API and WASI p2's
+   `wasi:http/outgoing-handler` both provide request/response. reqwest
+   already switches to fetch on wasm; an estate `http-client` adapter
+   (http-kit request types -> fetch / wasi:http) would cover the
+   network-bound MCP kits without waiting for sockets.
+3. **JS interop (browser WebSocket / WebTransport).** Already used:
+   ws-kit's wasm transport and reqwest-wasm.
+
+Concrete de-risking steps available now:
+- add a `wasm32-wasip2` check leg (compile-only) to the wasm CI job;
+- keep `Transport`/`Driver` as the only edges to change (they are);
+- add the wasip2 driver module as a stub returning `Unsupported` until
+  std sockets land, so the code path exists and is testable.
+
+What never opens: thread-bound and process-bound workloads (spawn,
+signals, fork); the executor's wasm lane already avoids them.
