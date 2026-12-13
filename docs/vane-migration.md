@@ -64,6 +64,18 @@ Gaps to close first:
   (c) uring-kit becomes generic over the token type (most flexible,
   most churn).
   The trait-level swap is otherwise ready (watch/unwatch landed).
+- **stage-2 spike (2026-12-13):** executed in a scratch worktree off
+  vane main (vane's active branch untouched). Vane's buffer pool now
+  re-exports uring-kit's, its token layout is aligned, and its two engine
+  copies are deleted in favor of a thin adapter over
+  `uring_kit::{UringEngine, MioEngine}`. Results: vane-kernel compiles,
+  its 97 unit tests pass, and the end-to-end echo test on the uring
+  engine passes. The mio fallback fails 6 echo tests: vane's worker
+  relies on edge-triggered, per-direction interest (watch/unwatch per
+  read/write token), which the level-triggered single-token MioEngine
+  does not reproduce. Next: add per-direction interest tracking to
+  MioEngine, then triage the remaining failures. The spike diff is kept
+  as `docs/spikes/vane-stage2-spike.patch`.
 
 ## Stage 3: per-connection futures (gated, not yet)
 
