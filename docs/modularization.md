@@ -44,8 +44,13 @@ three engines (uring, mio, WASI).
 - Step 3: first slice done: `exec-ops` holds the `OpContext` contract and
   the `FileRead`/`FileWrite` futures; `UringDriver` and the portable
   `FileEngine` both implement `OpContext`, and the same futures run over
-  both, natively and on WASI. Socket ops stay in exec-driver until the
-  next slice.
+  both, natively and on WASI.
+- Step 3b (socket ops): **deferred by decision**. The socket futures
+  already run over every engine through `UringDriver` (`Box<dyn Engine>`:
+  io_uring and mio alike), and no second consumer exists for them
+  outside exec-driver. Moving them now would be churn without the
+  one-implementation-many-consumers payoff; the split happens when a
+  second socket engine context appears.
 - Step 4: `WasiEngine` is realized as the portable `FileEngine` (table
   handles over std::fs) plus the shared futures; it is natively testable
   and WASI-tested on wasmtime.
