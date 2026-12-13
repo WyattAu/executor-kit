@@ -50,6 +50,20 @@ Gaps to close first:
 - perf gate: vane's own bench must not regress (io_uring path parity).
 - scheduling: vane's checkout was on another session's branch during the
   audit; the swap itself needs a quiet window.
+- **token vocabulary (blocking decision, found 2026-12-13):** vane's
+  `Token` is `op:8 | gen:16 | slot:24 | aux:16` with a rich `Op` enum
+  (DownstreamRead, UpstreamWrite, BodySpliceCancel, ...); uring-kit's is
+  `op:8 | gen:24 | slot:20 | aux:12` with six generic ops. They are not
+  interchangeable: uring-kit caps at ~1M in-flight slots, vane's slab
+  assumes 24-bit slots (~16M), and vane's worker matches on its own Op
+  variants. Options for the owner to pick:
+  (a) vane adopts uring-kit's layout (a 20-bit session cap and an Op
+  remap in the worker),
+  (b) uring-kit widens slots back to 24 bits (breaking for its own
+  consumers),
+  (c) uring-kit becomes generic over the token type (most flexible,
+  most churn).
+  The trait-level swap is otherwise ready (watch/unwatch landed).
 
 ## Stage 3: per-connection futures (gated, not yet)
 
