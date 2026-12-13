@@ -148,7 +148,7 @@ its dependency class.
 |---|---|---|
 | sqlite-btree | pure-Rust no_std SQLite reader: browser/WASI SQLite reads | [verified] builds after gating madvise (`uring-http-kit@c4b1165`) |
 | test-kit | executor probes and poll assertions for wasm tests (dev-dep) | [verified] builds, no change needed |
-| pipe-kit | runtime-portable async pipeline kit (its own contract) | [verified] own code fixed (loom dev-dep gated); still blocked by the published ds-ring 0.2.0 until the next ds-kit release |
+| pipe-kit | runtime-portable async pipeline kit (its own contract) | [verified] builds: loom dev-dep target-gated, ds-ring/ds-mpmc on 0.2.1 (ds-kit released for this) |
 | eventbus | async pub/sub, runtime-agnostic | [verified] fixed: target-gated uuid `js` and non-wasm `rt-multi-thread` |
 | breaker, retry-backoff | pure async control-flow libraries | [verified] breaker builds as-is; retry-backoff fixed (getrandom wasm_js + cfg) |
 | i18n-kit | browser i18n is a primary use case | [blocked] its Cargo.toml has unresolved merge-conflict markers on a detached HEAD: someone's in-progress work, not touched |
