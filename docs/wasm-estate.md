@@ -178,6 +178,18 @@ Servers and thread-bound workloads: vane, uring-http-kit's server, the
 pgrust server, anything that owns a tokio reactor with net/fs/signal.
 Their wasm story is the *client* side (protocol cores) or nothing.
 
+### WASI first: MCP servers (2026-12-13)
+
+MCP servers are stdio+fs programs, which is exactly WASI p1's shape:
+
+| Crate | WASI status |
+|---|---|
+| mcp-kit-core | [verified] builds; `serve_with` is transport-agnostic |
+| time-kit | [verified] builds for both wasm targets unchanged |
+| filesystem-kit | [verified] builds for wasm32-wasip1; CI wasm leg added |
+| memory-kit | [blocked] rusqlite 0.32 + bundled libsqlite3-sys cannot build for wasm; rusqlite >= 0.38 (sqlite-wasm-rs) is the documented path, an API migration |
+| github-kit and other network kits | [expected] socket-bound: WASI p2 |
+
 ### Suggested order
 
 1. test-kit (improves every other wasm test).
