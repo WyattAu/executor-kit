@@ -32,6 +32,7 @@ jobs:
   loom:
     name: loom (task scheduling protocol)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -52,6 +53,7 @@ jobs:
   wasm-core:
     name: wasm (exec-core, exec-tls, exec-driver, exec-compat)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

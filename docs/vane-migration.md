@@ -43,9 +43,13 @@ Replace vane's engine copy with `uring_kit::{UringEngine, MioEngine}`
 vane stops carrying a fork of the code that was extracted from it.
 
 Gaps to close first:
-- uring-kit must expose what vane's engine uses beyond the current trait
-  (h2-related ops, splice pumps are present; audit `worker.rs` call sites)
-- perf gate: vane's own bench must not regress (io_uring path parity)
+- uring-kit must expose what vane's engine uses beyond the current trait.
+  Audited 2026-12-13: vane's trait = uring-kit's plus `watch`/`unwatch`
+  (epoll interest), now added to uring-kit with no-op defaults and a
+  MioEngine implementation (1877767). No other method is missing.
+- perf gate: vane's own bench must not regress (io_uring path parity).
+- scheduling: vane's checkout was on another session's branch during the
+  audit; the swap itself needs a quiet window.
 
 ## Stage 3: per-connection futures (gated, not yet)
 
