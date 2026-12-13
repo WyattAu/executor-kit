@@ -133,3 +133,52 @@ provider (exec-tls), an executor that runs on wasm (exec-core) and a
 readiness/wasm driver split (exec-driver). The external crates that did
 "add wasm" (reqwest, hyper-util, alloy, rusqlite) all did it the same
 way: target-split dependencies and swap the transport or provider.
+
+## Which estate crates should be ported next (2026-12-13)
+
+Rule of thumb: port what is *pure logic* (it costs nothing and runs in
+browsers, WASI and native), adapt what is *IO at the edges*, and skip
+what is *a server or a thread-bound workload*. `[verified]` means checked
+this session; the rest is `[expected]` from the crate's declared role and
+its dependency class.
+
+### Tier 1: port now (pure logic, wasm value)
+
+| Crate | Why | Status |
+|---|---|---|
+| sqlite-btree | pure-Rust no_std SQLite reader: browser/WASI SQLite reads | [verified] builds after gating madvise (`uring-http-kit@c4b1165`) |
+| test-kit | executor probes and poll assertions for wasm tests (dev-dep) | [expected] L0 leaf by design |
+| pipe-kit | runtime-portable async pipeline kit (its own contract) | [expected] |
+| eventbus | async pub/sub, runtime-agnostic | [expected] |
+| breaker, retry-backoff | pure async control-flow libraries | [expected] |
+| i18n-kit | browser i18n is a primary use case | [expected] |
+| media-kit | image pipeline in the browser | [expected] (verify no C codecs) |
+| hash-fast, ds-kit, percentile-kit, validkit | pure data/algorithm crates | [expected] |
+
+For each: `cargo check --target wasm32-unknown-unknown` plus a
+`wasm32-wasip1` check, then add the wasm leg to its CI. No code changes
+are expected in this tier: the fix, when needed, is a cfg on a Unix-only
+syscall (the sqlite-btree case).
+
+### Tier 2: adapt at the edges (already partly done)
+
+| Crate | wasm shape |
+|---|---|
+| blobkit | [verified] memory store on wasm; local store native-only |
+| healthkit | [verified] core builds; axum feature native-only |
+| ws-kit | [verified] builds; browser WebSocket transport added |
+| mcp-kit-core | [verified] builds; transport is caller-provided |
+| sqlx-core-wasm / sqlx-macros-core-wasm | already wasm forks: keep as the sqlx edge, do not fork further |
+
+### Tier 3: do not port
+
+Servers and thread-bound workloads: vane, uring-http-kit's server, the
+pgrust server, anything that owns a tokio reactor with net/fs/signal.
+Their wasm story is the *client* side (protocol cores) or nothing.
+
+### Suggested order
+
+1. test-kit (improves every other wasm test).
+2. pipe-kit and eventbus (the portable libraries our services build on).
+3. media-kit (user-facing browser value).
+4. The pure-algorithm remainder as a batch.
