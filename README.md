@@ -64,6 +64,7 @@ PLAN.md tracks milestones; the current state:
 - `docs/vane-migration.md`: consumer migration plan (staged, gated)
 - `docs/wasm.md`: wasm compatibility matrix (verified per crate)
 - `docs/wasm-estate.md`: estate-wide wasm portability inventory and recipe
+- `docs/modularization.md`: the engine-core / exec-ops split proposal
 - `PLAN.md`: milestone ledger (resumable)
 - `REQUIREMENTS.md`: acceptance criteria per milestone
 
