@@ -23,7 +23,7 @@ fn portable_file_engine_roundtrip() {
         .get_mut(..payload.len())
         .expect("slot range")
         .copy_from_slice(payload);
-    match engine
+    let poll = engine
         .write_at(
             Token::new(engine_core::token::Op::Write, 0, 0, 0),
             fd,
@@ -31,11 +31,11 @@ fn portable_file_engine_roundtrip() {
             payload.len(),
             0,
         )
-        .expect("write_at")
-    {
-        engine_core::engine::Poll::Done(n) => assert_eq!(n as usize, payload.len()),
-        engine_core::engine::Poll::Pending => assert!(false, "file engine completes inline"),
-    }
+        .expect("write_at");
+    assert!(
+        matches!(poll, engine_core::engine::Poll::Done(n) if n as usize == payload.len()),
+        "{poll:?}"
+    );
 
     let poll = engine
         .read_at(Token::new(engine_core::token::Op::Read, 1, 1, 0), fd, 1, 0)
