@@ -1,0 +1,23 @@
+[package]
+name = "exec-ops"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Runtime-neutral IO operation futures for exec-core: generic over an OpContext (slab, buffer pool, submission)."
+keywords = ["async", "io", "runtime", "executor"]
+categories = ["asynchronous", "network-programming"]
+
+[dependencies]
+estate-engine-core = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+expect_used = "allow"

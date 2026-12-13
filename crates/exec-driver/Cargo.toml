@@ -11,6 +11,7 @@ categories = ["asynchronous", "os::linux-apis"]
 
 [dependencies]
 exec-core = { path = "../exec-core", version = "0.2.0" }
+exec-ops = { path = "../exec-ops", version = "0.1.0" }
 # The platform-neutral engine contract (published 2026-12-13).
 estate-engine-core = "0.1"
 exec-tls = { path = "../exec-tls", version = "0.2.0", optional = true }

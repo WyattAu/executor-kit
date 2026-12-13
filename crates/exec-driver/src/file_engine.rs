@@ -244,3 +244,56 @@ impl Engine for FileEngine {
         None
     }
 }
+
+impl exec_ops::OpContext for FileEngine {
+    fn alloc(&mut self) -> Option<usize> {
+        Some(0) // inline ops: the key is bookkeeping only
+    }
+    fn free_key(&mut self, _key: usize) {}
+    fn register_waker(&mut self, _key: usize, _waker: &std::task::Waker) {}
+    fn take_result(&mut self, _key: usize) -> Option<std::io::Result<u32>> {
+        None // completions are inline
+    }
+    fn buffer_take(&mut self) -> Option<u32> {
+        self.pool.take()
+    }
+    fn buffer_release(&mut self, slot: u32) {
+        self.pool.release(slot);
+    }
+    fn buffer_size(&self) -> usize {
+        self.pool.buf_size()
+    }
+    fn buffer(&self, slot: u32) -> &[u8] {
+        self.pool.slot(slot)
+    }
+    fn buffer_mut(&mut self, slot: u32) -> &mut [u8] {
+        self.pool.slot_mut(slot)
+    }
+    fn stage_slot(&mut self, _key: usize, _slot: u32) {}
+    fn orphan(&mut self, _key: usize) {}
+    fn submit_read_at(
+        &mut self,
+        token: Token,
+        fd: RawFd,
+        slot: u32,
+        offset: u64,
+    ) -> std::io::Result<Option<u32>> {
+        match self.read_at(token, fd, slot, offset)? {
+            Poll::Done(n) => Ok(Some(n)),
+            Poll::Pending => Ok(None),
+        }
+    }
+    fn submit_write_at(
+        &mut self,
+        token: Token,
+        fd: RawFd,
+        slot: u32,
+        len: usize,
+        offset: u64,
+    ) -> std::io::Result<Option<u32>> {
+        match self.write_at(token, fd, slot, len, offset)? {
+            Poll::Done(n) => Ok(Some(n)),
+            Poll::Pending => Ok(None),
+        }
+    }
+}

@@ -480,6 +480,7 @@ version = "0.2.0"
 dependencies = [
  "estate-engine-core",
  "exec-core",
+ "exec-ops",
  "exec-tls",
  "libc",
  "tempfile",
@@ -493,6 +494,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "exec-ops"
+version = "0.1.0"
+dependencies = [
+ "estate-engine-core",
 ]
 
 [[package]]

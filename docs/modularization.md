@@ -37,6 +37,19 @@ The win is not tidiness: it is that the wasm file engine becomes a real
 testable on Linux** and the File futures have one implementation for
 three engines (uring, mio, WASI).
 
+## Progress
+
+- Step 1: done (`estate-engine-core` 0.1.0 on crates.io).
+- Step 2: done (uring-kit 0.2.0 consumes it; executor-kit on 0.2).
+- Step 3: first slice done: `exec-ops` holds the `OpContext` contract and
+  the `FileRead`/`FileWrite` futures; `UringDriver` and the portable
+  `FileEngine` both implement `OpContext`, and the same futures run over
+  both, natively and on WASI. Socket ops stay in exec-driver until the
+  next slice.
+- Step 4: `WasiEngine` is realized as the portable `FileEngine` (table
+  handles over std::fs) plus the shared futures; it is natively testable
+  and WASI-tested on wasmtime.
+
 ## Migration steps
 
 1. New repo `engine-core` (L0 leaf): move `Engine`, `Poll`, `Cqe`,
