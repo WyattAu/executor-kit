@@ -11,6 +11,8 @@ categories = ["asynchronous", "os::linux-apis"]
 
 [dependencies]
 exec-core = { path = "../exec-core", version = "0.2.0" }
+# The platform-neutral engine contract (published 2026-12-13).
+estate-engine-core = "0.1"
 exec-tls = { path = "../exec-tls", version = "0.2.0", optional = true }
 
 # The io_uring substrate is Linux-only; wasm builds get the WASI file

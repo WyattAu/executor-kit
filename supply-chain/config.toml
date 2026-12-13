@@ -203,24 +203,28 @@ criteria = "safe-to-deploy"
 version = "0.3.15"
 criteria = "safe-to-run"
 
-[[exemptions.exec-compat]]
+[[exemptions.estate-engine-core]]
 version = "0.1.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.exec-compat]]
+version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.exec-core]]
-version = "0.1.0"
+version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.exec-driver]]
-version = "0.1.0"
+version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.exec-macros]]
-version = "0.1.0"
+version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.exec-tls]]
-version = "0.1.0"
+version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.fastrand]]

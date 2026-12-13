@@ -16,6 +16,8 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod file_engine;
+
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]

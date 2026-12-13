@@ -450,6 +450,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "estate-engine-core"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81339ad5e7cd411362f70498a1e2ab68b76a94724e65163fdfe69511c4c32825"
+
+[[package]]
 name = "exec-compat"
 version = "0.2.0"
 dependencies = [
@@ -472,6 +478,7 @@ dependencies = [
 name = "exec-driver"
 version = "0.2.0"
 dependencies = [
+ "estate-engine-core",
  "exec-core",
  "exec-tls",
  "libc",
