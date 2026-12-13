@@ -147,13 +147,15 @@ its dependency class.
 | Crate | Why | Status |
 |---|---|---|
 | sqlite-btree | pure-Rust no_std SQLite reader: browser/WASI SQLite reads | [verified] builds after gating madvise (`uring-http-kit@c4b1165`) |
-| test-kit | executor probes and poll assertions for wasm tests (dev-dep) | [expected] L0 leaf by design |
-| pipe-kit | runtime-portable async pipeline kit (its own contract) | [expected] |
-| eventbus | async pub/sub, runtime-agnostic | [expected] |
-| breaker, retry-backoff | pure async control-flow libraries | [expected] |
-| i18n-kit | browser i18n is a primary use case | [expected] |
-| media-kit | image pipeline in the browser | [expected] (verify no C codecs) |
-| hash-fast, ds-kit, percentile-kit, validkit | pure data/algorithm crates | [expected] |
+| test-kit | executor probes and poll assertions for wasm tests (dev-dep) | [verified] builds, no change needed |
+| pipe-kit | runtime-portable async pipeline kit (its own contract) | [verified] own code fixed (loom dev-dep gated); still blocked by the published ds-ring 0.2.0 until the next ds-kit release |
+| eventbus | async pub/sub, runtime-agnostic | [verified] fixed: target-gated uuid `js` and non-wasm `rt-multi-thread` |
+| breaker, retry-backoff | pure async control-flow libraries | [verified] breaker builds as-is; retry-backoff fixed (getrandom wasm_js + cfg) |
+| i18n-kit | browser i18n is a primary use case | [blocked] its Cargo.toml has unresolved merge-conflict markers on a detached HEAD: someone's in-progress work, not touched |
+| media-kit | image pipeline in the browser | [verified] builds as-is |
+| ds-kit | pure data structures | [verified] fixed: loom target-gated in ds-ring |
+| percentile-kit, validkit | pure data/algorithm crates | [verified] build as-is |
+| hash-fast | hashing helper | no repo under that name in the estate (it is a dependency name, not a repo) |
 
 For each: `cargo check --target wasm32-unknown-unknown` plus a
 `wasm32-wasip1` check, then add the wasm leg to its CI. No code changes
