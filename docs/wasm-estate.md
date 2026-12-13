@@ -154,7 +154,7 @@ its dependency class.
 | i18n-kit | browser i18n is a primary use case | [blocked] its Cargo.toml has unresolved merge-conflict markers on a detached HEAD: someone's in-progress work, not touched |
 | media-kit | image pipeline in the browser | [verified] builds as-is |
 | ds-kit | pure data structures | [verified] fixed: loom target-gated in ds-ring |
-| percentile-kit, validkit | pure data/algorithm crates | [verified] build as-is |
+| percentile-kit, validkit, alloc-kit, slab-pool | pure data/algorithm crates | [verified] build as-is |
 | hash-fast | hashing helper | no repo under that name in the estate (it is a dependency name, not a repo) |
 
 For each: `cargo check --target wasm32-unknown-unknown` plus a
