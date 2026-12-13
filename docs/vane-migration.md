@@ -76,6 +76,13 @@ Gaps to close first:
   does not reproduce. Next: add per-direction interest tracking to
   MioEngine, then triage the remaining failures. The spike diff is kept
   as `docs/spikes/vane-stage2-spike.patch`.
+- **stage-2 spike, second round (2026-12-13):** two MioEngine gaps found
+  by the vane echo suite were fixed in uring-kit: inline-completed ops now
+  still deliver their CQE (`0ff98f9`), and unix connect plus the userspace
+  splice relay are implemented (`aa934a6`). The vane echo suite is now
+  7/8: only `client_half_close_is_handled` (mio path) still fails,
+  deterministically. Next: trace the half-close session reap on the
+  readiness backend.
 
 ## Stage 3: per-connection futures (gated, not yet)
 
