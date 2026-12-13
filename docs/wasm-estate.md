@@ -196,3 +196,32 @@ MCP servers are stdio+fs programs, which is exactly WASI p1's shape:
 2. pipe-kit and eventbus (the portable libraries our services build on).
 3. media-kit (user-facing browser value).
 4. The pure-algorithm remainder as a batch.
+
+## IO lane assignment: wasm, io_uring, or both (2026-12-12)
+
+The lane is decided by three questions, in order:
+
+1. Does it need threads, processes, signals, hardware or a privileged
+   kernel interface? Then it is **native-only** (neither lane).
+2. Is its core a kernel-IO loop (server, event loop, ring)? Then it is
+   **io_uring** on Linux; wasm only if the platform provides an
+   equivalent (it does not for sockets today).
+3. Is the IO behind a trait (`Engine`, `Transport`, `Driver`)? Then it is
+   **both**: one crate, one adapter per platform.
+4. Otherwise (pure logic, stdio, clock, fs) it belongs to **wasm/WASI**
+   and stays natively usable for free.
+
+Verified io_uring ledger: 12 estate repos already depend on io-uring
+(aether-core, blobkit, continuwuity, executor-kit, os-core, pgrust,
+pgrust-fork, tokio-wasm, twelve-dollar-server-challenge, uring-http-kit,
+uring-kit, vane).
+
+| Lane | Crates (examples) | Why |
+|---|---|---|
+| io_uring | vane worker, uring-http-kit server, pgrust/pgrust-fork, blobkit local store, aether-core, os-core, continuwuity, twelve-dollar-server | Linux server IO: the ring is the point |
+| wasm/WASI | exec-core, http-kit, sql-kit, redis-kit, mcp-kit-core, ws-kit protocol, sqlite-btree, ds-kit, alloc-kit, slab-pool, percentile-kit, validkit, media-kit, i18n-kit, filesystem-kit, time-kit, test-kit | pure logic, stdio, clock, fs: no kernel IO to lose |
+| both | executor-kit (exec-core both, exec-driver uring + WASI file), uring-kit (UringEngine + MioEngine), blobkit (memory wasm, local uring), memory-kit (sqlite wasm, native), healthkit (core both, axum native), ws-kit (protocol both, transports per platform), sql-kit/redis-kit (codec both, transport per platform) | IO sits behind a trait: adapt the edge |
+| native-only | clawdius, aileron, hw-kit, process/signal-bound services | threads, processes, hardware |
+
+Rule: a crate moves to "both" only by pushing its IO behind a trait
+(the estate pattern), never by cfg-ing a kernel loop into a stub.
