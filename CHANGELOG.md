@@ -27,6 +27,19 @@ Keep a Changelog; the crate pair versions with SemVer.
   submission; TLS handshake resolving with unflushed records; TLS feed
   dropping unconsumed bytes.
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- exec-ops 0.1.0: the `OpContext` contract and the shared
+  `FileRead`/`FileWrite` futures, driving both the io_uring driver and the
+  portable `std::fs` file engine (natively and on WASI).
+- exec-driver: portable `FileEngine` (WASI file lane, runtime-tested under
+  wasmtime); depends on `estate-engine-core`.
+- executor-kit now builds on `uring-kit` 0.2 (`estate-engine-core`).
+
+### Changed
+- Coverage 92.5% (tier-a gate 90%), including the file engine's error arms.
+
 ## [Unreleased]
 
 ### Added (exec-core 0.1.0)

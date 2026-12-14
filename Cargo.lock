@@ -457,7 +457,7 @@ checksum = "8ec95f70d52b6271c4fad5ee926a0093daca863164b2dc3a159e07884d2b8fc0"
 
 [[package]]
 name = "exec-compat"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "exec-core",
  "tokio",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "exec-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "criterion",
  "exec-macros",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "exec-driver"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "estate-engine-core",
  "exec-core",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "exec-macros"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "exec-tls"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.4",
  "rustls",

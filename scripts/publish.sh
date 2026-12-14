@@ -10,7 +10,7 @@
 set -euo pipefail
 
 MODE="${1:-dry-run}"
-CRATES=(exec-macros exec-core exec-tls exec-driver exec-compat)
+CRATES=(exec-macros exec-core exec-tls exec-ops exec-driver exec-compat)
 
 if [[ "$MODE" != "--execute" ]]; then
   for c in "${CRATES[@]}"; do
