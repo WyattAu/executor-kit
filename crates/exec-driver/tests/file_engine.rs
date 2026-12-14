@@ -87,3 +87,53 @@ fn shared_file_futures_run_over_the_portable_engine() {
     assert_eq!(buf.get(..n), b"hello over ops".get(..n));
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn file_engine_rejects_socket_ops_and_bad_handles() {
+    use engine_core::buffer::BufferPool;
+    use engine_core::engine::Engine;
+    use engine_core::token::Token;
+    use exec_driver::file_engine::FileEngine;
+
+    let mut engine = FileEngine::new(BufferPool::new(2, 64).expect("pool"));
+    let t = Token::new(engine_core::token::Op::Read, 0, 0, 0);
+
+    assert_eq!(engine.kind(), "std-file");
+    assert!(!engine.direct_files());
+    assert_eq!(engine.file_table_size(), 0);
+    assert!(!engine.accept_allocates());
+    assert!(engine.add_listener(3, t).is_err());
+    assert!(engine.add_stream(3, t).is_err());
+    assert!(engine.register_conn(0, 3).is_err());
+    assert!(engine.read(t, 3, 0).is_err());
+    assert!(engine.write(t, 3, 0, 1, 0).is_err());
+    assert!(engine
+        .connect(t, "127.0.0.1:9".parse().expect("addr"))
+        .is_err());
+    assert!(engine
+        .read_vectored(t, 3, Vec::new().into_boxed_slice())
+        .is_err());
+    assert!(engine
+        .write_vectored(t, 3, Vec::new().into_boxed_slice())
+        .is_err());
+    assert!(engine
+        .connect_unix(t, std::path::Path::new("/tmp/x"))
+        .is_err());
+    assert!(engine.accept(3, t).is_err());
+    assert!(engine.splice_pump(t, 3, t, 4).is_err());
+    assert!(engine.read_at(t, 99, 0, 0).is_err()); // unknown handle
+    assert!(engine.write_at(t, 99, 0, 1, 0).is_err());
+    assert!(engine.close(t, 99).is_err());
+    engine.remove(99); // no-op
+    assert_eq!(engine.take_accepted(3), None);
+    let mut out = Vec::new();
+    engine.poll(None, &mut out).expect("poll is a no-op");
+
+    // Writing more than a slot holds is rejected.
+    let path = std::path::PathBuf::from("/tmp/file-engine-bad-write.bin");
+    let fd = engine.open(&path).expect("open");
+    let too_big = engine.pool().buf_size() + 1;
+    assert!(engine.write_at(t, fd, 0, too_big, 0).is_err());
+    engine.close(t, fd).expect("close");
+    let _ = std::fs::remove_file(&path);
+}
