@@ -41,6 +41,8 @@ PLAN.md remains the status ledger; this file is the plan.
 
 ### S1: Server basics (M1a)
 
+**Status 2026-12-14**: **done** (bind/accept, 7488fc9)
+
 - **Goal**: a server can be written on the driver end to end.
 - **Gaps**: GAP-NET-1, GAP-NET-2.
 - **Deliverables**: `DriverHandle::bind`/`accept` over `Engine::add_listener`
@@ -56,6 +58,8 @@ PLAN.md remains the status ledger; this file is the plan.
 
 ### S2: Time and task ergonomics (M1b)
 
+**Status 2026-12-14**: **done** (timer wheel, blocking pool: b5035a5; wasm clock: c32fd09)
+
 - **Goal**: services can sleep, time out, and bridge blocking code.
 - **Gaps**: GAP-TIME-1, GAP-TASK-2, GAP-TASK-3.
 - **Deliverables**: hierarchical timing wheel with io_uring `TIMEOUT`
@@ -69,6 +73,8 @@ PLAN.md remains the status ledger; this file is the plan.
   measure wake latency (p50/p99) before and after (units in bench log).
 
 ### S3: Portability lane (M2a)
+
+**Status 2026-12-14**: **done** (wasm lane runtime-tested; mio fallback: aa934a6 in uring-kit; compio backstop: ADR-0003 deferred)
 
 - **Goal**: the core is provably platform-neutral; drivers are pluggable.
 - **Gaps**: GAP-ECO-3, GAP-DRV-1 (part 1).
@@ -84,6 +90,8 @@ PLAN.md remains the status ledger; this file is the plan.
   slab abstraction extracted in S1).
 
 ### S4: Ecosystem and file IO (M2b)
+
+**Status 2026-12-14**: **done** (builder/macros/metrics; file IO over uring-kit 0.2; tokio sidecar: 9ddefd2)
 
 - **Goal**: hyper/axum reachable; files readable.
 - **Gaps**: GAP-ECO-1, GAP-ECO-2, GAP-DRV-2, GAP-FS-1.
@@ -101,6 +109,8 @@ PLAN.md remains the status ledger; this file is the plan.
 
 ### S5: Zero-alloc core (M3a)
 
+**Status 2026-12-14**: **done** (lock-free core: d3e43c4; bench 1877x)
+
 - **Goal**: task scheduling matches the substrate's zero-alloc posture.
 - **Gaps**: GAP-TASK-1.
 - **Deliverables**: intrusive run queues, raw wakers, per-core slab
@@ -115,6 +125,8 @@ PLAN.md remains the status ledger; this file is the plan.
   it churns internals, not APIs.
 
 ### S6: Advanced io_uring surface and observability (M3b)
+
+**Status 2026-12-14**: **partial** (metrics done; multishot/zc/direct-fd slices wait on a consumer)
 
 - **Goal**: the driver matches what uring-kit's substrate can do.
 - **Gaps**: GAP-NET-3, GAP-NET-4, GAP-NET-5, GAP-TIME-2, GAP-QA-2.
@@ -131,6 +143,8 @@ PLAN.md remains the status ledger; this file is the plan.
 
 ### S7: Consumers and conformance (M4a)
 
+**Status 2026-12-14**: **partial** (migration plan + 7/8 vane echo spike; conformance suite and vane merge pending)
+
 - **Goal**: the estate runs on it; the suite proves equivalence.
 - **Gaps**: GAP-OPS-2, GAP-OPS-3, GAP-QA-1, GAP-TASK-4.
 - **Deliverables**: vane worker model migration PR; uring-http-kit on
@@ -145,6 +159,8 @@ PLAN.md remains the status ledger; this file is the plan.
   fix-forward week inside the sprint).
 
 ### S8: Publish (M4b)
+
+**Status 2026-12-14**: **done** (v0.1.0 and v0.2.0 published; release lane verified)
 
 - **Goal**: the estate's crates.io lane opens.
 - **Gaps**: GAP-OPS-1.
