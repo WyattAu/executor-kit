@@ -244,3 +244,20 @@ Per-crate verified verdicts above stay authoritative. The scan's value is
 scale: the majority of the estate is already in the portable lane by
 construction, and the 75 native-edge repos are a finite queue of edge
 swaps, not rewrites.
+
+## Sweep log (2026-12-14)
+
+Verified wasm-clean with no changes: clock, idempotency-kit, cas-kit,
+envstack, amm-core, auditlog, api-types, algo-kit, a11y-kit,
+percentile-kit, validkit, alloc-kit, slab-pool, test-kit, breaker.
+
+Fixed (target-gated dependency):
+- cachekit, actor-kit: uuid randomness (`js`) on browser wasm.
+- oauth-toolkit: getrandom 0.3 `wasm_js` (cfg is machine-local there).
+
+Stopped per the stopping rule:
+- otel-stack: getrandom fixed, but `opentelemetry-http` 0.32's
+  `send_bytes` future is `!Send` on wasm. That is an upstream design
+  issue, not a one-liner, so the sweep stops here.
+- fidan: skipped (checkout on another session's active branch, one
+  wasm error untouched).
