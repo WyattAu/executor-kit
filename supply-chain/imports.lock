@@ -1,2 +1,22 @@
 
 # cargo-vet imports lock
+
+[[unpublished.exec-compat]]
+version = "0.3.0"
+audited_as = "0.2.0"
+
+[[unpublished.exec-core]]
+version = "0.3.0"
+audited_as = "0.2.0"
+
+[[unpublished.exec-driver]]
+version = "0.3.0"
+audited_as = "0.2.0"
+
+[[unpublished.exec-macros]]
+version = "0.3.0"
+audited_as = "0.2.0"
+
+[[unpublished.exec-tls]]
+version = "0.3.0"
+audited_as = "0.2.0"
