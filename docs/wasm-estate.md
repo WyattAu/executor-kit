@@ -225,3 +225,22 @@ uring-kit, vane).
 
 Rule: a crate moves to "both" only by pushing its IO behind a trait
 (the estate pattern), never by cfg-ing a kernel loop into a stub.
+
+## Full-estate classification (2026-12-14)
+
+Manifest scan of all 267 estate repos (root plus `crates/*` and
+`packages/*` manifests, build dirs excluded). This is a triage, not a
+verdict: it reads declared dependencies (including dev-dependencies), so
+a crate can sit in a heavier bucket than its verified status.
+
+| Lane | Repos | Meaning |
+|---|---|---|
+| portable (wasm/WASI) | 154 | no ring, server framework, crypto, sqlite or tokio in the manifests |
+| native-edge (adapt per crate) | 75 | axum/hyper/rustls/ring/openssl/rusqlite somewhere: the transport or provider edge is the work |
+| native runtime (executor lane) | 32 | tokio-only dependencies: scheduling is the only native need |
+| io_uring | 6 | the ring itself (aether-core, blobkit, tokio-wasm, uring-http-kit, uring-kit, vane); workspace members add more |
+
+Per-crate verified verdicts above stay authoritative. The scan's value is
+scale: the majority of the estate is already in the portable lane by
+construction, and the 75 native-edge repos are a finite queue of edge
+swaps, not rewrites.
