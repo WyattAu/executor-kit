@@ -27,6 +27,8 @@ use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::Wake;
 
+use crate::local::LocalTask;
+
 /// Boxed task body. All futures are `Send` in v0.1 so a task can be
 /// spawned from a remote thread through [`crate::Handle`].
 pub(crate) type TaskFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -166,6 +168,9 @@ impl Counters {
 /// Shared scheduling state: the ready queue plus the idle gate.
 pub(crate) struct Shared {
     ready: ReadyQueue,
+    /// Local (!Send) tasks, same Treiber discipline: any thread may push
+    /// (a waker), only the owning executor pops.
+    local_ready: AtomicPtr<LocalTask>,
     gate: Mutex<GateState>,
     cvar: Condvar,
     pub(crate) counters: Counters,
@@ -175,6 +180,7 @@ impl Shared {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             ready: ReadyQueue::new(),
+            local_ready: AtomicPtr::new(ptr::null_mut()),
             gate: Mutex::new(GateState {
                 any_work: false,
                 main_woken: false,
@@ -189,7 +195,7 @@ impl Shared {
         self.signal_work();
     }
 
-    fn signal_work(&self) {
+    pub(crate) fn signal_work(&self) {
         let mut gate = self.gate.lock().expect("idle gate mutex poisoned");
         gate.any_work = true;
         self.cvar.notify_all();
@@ -203,6 +209,46 @@ impl Shared {
 
     pub(crate) fn pop_work(&self) -> Option<Arc<Task>> {
         self.ready.pop()
+    }
+
+    /// Pushes a local task (any thread; the queue owns the reference).
+    pub(crate) fn push_local(&self, task: Arc<LocalTask>) {
+        let raw = Arc::into_raw(task).cast_mut();
+        loop {
+            let head = self.local_ready.load(Ordering::Acquire);
+            // SAFETY: `raw` is uniquely owned by this call and stays alive
+            // (the queue owns it until popped).
+            unsafe {
+                (*raw).next.store(head, Ordering::Relaxed);
+            }
+            match self
+                .local_ready
+                .compare_exchange(head, raw, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return,
+                Err(_) => continue,
+            }
+        }
+    }
+
+    /// Pops a local task (owning executor thread only: single consumer).
+    pub(crate) fn pop_local(&self) -> Option<Arc<LocalTask>> {
+        loop {
+            let head = self.local_ready.load(Ordering::Acquire);
+            if head.is_null() {
+                return None;
+            }
+            // SAFETY: head is a live node owned by the queue.
+            let next = unsafe { (*head).next.load(Ordering::Relaxed) };
+            match self
+                .local_ready
+                .compare_exchange(head, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                // SAFETY: the queue's strong reference transfers back.
+                Ok(_) => return Some(unsafe { Arc::from_raw(head) }),
+                Err(_) => continue,
+            }
+        }
     }
 
     /// wasm has no parking primitive: yielding to the host is the idle

@@ -28,6 +28,7 @@ pub use driver::Driver;
 pub mod blocking;
 mod clock;
 pub mod driver;
+mod local;
 pub mod sync;
 mod task;
 pub mod time;
@@ -68,6 +69,9 @@ thread_local! {
 /// from other threads. `block_on` runs the driving loop: poll main,
 /// drain ready tasks, drive the installed [`Driver`] (or park) when idle.
 pub struct Executor {
+    /// Local (!Send) tasks are polled only on this thread, so the
+    /// executor must never move across threads (ADR-0006).
+    _not_send: std::marker::PhantomData<std::rc::Rc<()>>,
     shared: Arc<Shared>,
     driver: Option<Arc<Mutex<dyn Driver>>>,
     timer: Timer,
@@ -86,6 +90,7 @@ impl Executor {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            _not_send: std::marker::PhantomData,
             shared: Shared::new(),
             driver: None,
             timer: Timer::new(),
@@ -98,6 +103,7 @@ impl Executor {
     #[must_use]
     pub fn with_driver(driver: Arc<Mutex<dyn Driver>>) -> Self {
         Self {
+            _not_send: std::marker::PhantomData,
             shared: Shared::new(),
             driver: Some(driver),
             timer: Timer::new(),
@@ -143,6 +149,14 @@ impl Executor {
         Task::new(fut, Arc::clone(&self.shared)).start();
     }
 
+    /// Queues a task whose future is `!Send` (browser fetch futures and
+    /// similar). It is polled only on this thread; the executor's
+    /// `!Send` marker makes that a type guarantee (ADR-0006).
+    pub fn spawn_local(&self, fut: impl Future<Output = ()> + 'static) {
+        let fut: local::LocalFuture = Box::pin(fut);
+        local::LocalTask::new(fut, Arc::clone(&self.shared)).start();
+    }
+
     /// Runs `fut` to completion, driving spawned tasks and the installed
     /// driver meanwhile. Returns when *main* is done (tokio `block_on`
     /// semantics): tasks still pending at that point are dropped with
@@ -181,12 +195,38 @@ impl Executor {
     fn drive(&self) {
         loop {
             let Some(task) = self.shared.pop_work() else {
-                return;
+                break;
             };
             if !task.begin() {
                 continue; // already running elsewhere; its runner reschedules
             }
             let waker = Waker::from(Arc::clone(&task));
+            time::with_timer(self.timer.clone(), || {
+                CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
+                let mut cx = Context::from_waker(&waker);
+                let out = task.poll(&mut cx);
+                CURRENT_WAKER.with(|slot| *slot.borrow_mut() = None);
+                self.shared
+                    .counters
+                    .polls
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if out.is_ready() {
+                    self.shared
+                        .counters
+                        .completed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+            task.end();
+        }
+        loop {
+            let Some(task) = self.shared.pop_local() else {
+                return;
+            };
+            if !task.begin() {
+                continue;
+            }
+            let waker = local::local_waker(&task);
             time::with_timer(self.timer.clone(), || {
                 CURRENT_WAKER.with(|slot| *slot.borrow_mut() = Some(waker.clone()));
                 let mut cx = Context::from_waker(&waker);

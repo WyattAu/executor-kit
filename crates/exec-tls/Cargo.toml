@@ -40,7 +40,7 @@ getrandom = { version = "0.4", optional = true }
 rustls-pki-types = "1"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
-wasm-bindgen-test = "=0.3.80"
+wasm-bindgen-test = "=0.3.79"
 
 [lints.rust]
 unsafe_code = "forbid"

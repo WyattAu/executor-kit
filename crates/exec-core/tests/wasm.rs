@@ -4,6 +4,8 @@
 //! bridge, Notify and metrics.
 #![cfg(target_family = "wasm")]
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -96,4 +98,19 @@ fn timers_run_on_wasm_with_the_web_clock() {
         std::future::pending::<()>(),
     ));
     assert_eq!(out, Err(Elapsed));
+}
+
+#[wasm_bindgen_test]
+fn spawn_local_runs_non_send_futures_on_wasm() {
+    let mut ex = Executor::new();
+    let counter = Rc::new(Cell::new(0u32));
+    let c2 = Rc::clone(&counter);
+    ex.spawn_local(async move {
+        c2.set(7);
+        yield_now().await;
+    });
+    ex.block_on(async {
+        yield_now().await;
+    });
+    assert_eq!(counter.get(), 7);
 }
