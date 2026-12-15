@@ -83,3 +83,55 @@ fn no_concurrent_poll_and_no_lost_wake() {
         );
     });
 }
+
+/// ADR-0006's claim: a foreign waker running *during* a poll is safe. Two
+/// wakers race the runner's poll section, which yields to widen the
+/// window between `begin_run` and `end_run`.
+#[test]
+fn wakes_during_a_poll_are_not_lost() {
+    loom::model(|| {
+        let state = Arc::new(AtomicU8::new(0));
+        let polling = Arc::new(AtomicBool::new(false));
+        let queued = Arc::new(AtomicUsize::new(1)); // starts queued
+
+        let s1 = Arc::clone(&state);
+        let p1 = Arc::clone(&polling);
+        let q1 = Arc::clone(&queued);
+        let runner = thread::spawn(move || {
+            if q1.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            q1.fetch_sub(1, Ordering::SeqCst);
+            assert!(begin_run(&s1), "a queued task must be runnable");
+            assert!(!p1.swap(true, Ordering::SeqCst), "concurrent poll");
+            thread::yield_now(); // widen the poll window
+            p1.store(false, Ordering::SeqCst);
+            if end_run(&s1) {
+                q1.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let wakers: Vec<_> = (0..2)
+            .map(|_| {
+                let s = Arc::clone(&state);
+                let q = Arc::clone(&queued);
+                thread::spawn(move || {
+                    if schedule(&s) {
+                        q.fetch_add(1, Ordering::SeqCst);
+                    }
+                })
+            })
+            .collect();
+
+        runner.join().expect("runner");
+        for w in wakers {
+            w.join().expect("waker");
+        }
+
+        let pending = state.load(Ordering::SeqCst) & NOTIFIED != 0;
+        assert!(
+            !pending || queued.load(Ordering::SeqCst) > 0,
+            "lost wake: notification pending with nothing queued"
+        );
+    });
+}
