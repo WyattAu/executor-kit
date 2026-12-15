@@ -74,6 +74,6 @@ jobs:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         run: |
           # CLI must match wasm-bindgen (pinned by wasm-bindgen-test 0.3.80).
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          cargo install wasm-bindgen-cli --version 0.2.129 --locked
           cargo test -p exec-core --target wasm32-unknown-unknown --features wasm-clock --test wasm
           cargo test -p exec-tls --target wasm32-unknown-unknown             --features wasm-js --test wasm
