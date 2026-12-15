@@ -16,6 +16,9 @@ audit-as-crates-io = true
 [policy.exec-macros]
 audit-as-crates-io = true
 
+[policy.exec-ops]
+audit-as-crates-io = true
+
 [policy.exec-tls]
 audit-as-crates-io = true
 
@@ -225,6 +228,10 @@ criteria = "safe-to-deploy"
 
 [[exemptions.exec-macros]]
 version = "0.2.0"
+criteria = "safe-to-deploy"
+
+[[exemptions.exec-ops]]
+version = "0.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.exec-tls]]
@@ -782,6 +789,3 @@ criteria = "safe-to-deploy"
 [[exemptions.zmij]]
 version = "1.0.23"
 criteria = "safe-to-run"
-
-[policy.exec-ops]
-audit-as-crates-io = true
