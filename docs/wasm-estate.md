@@ -245,11 +245,20 @@ scale: the majority of the estate is already in the portable lane by
 construction, and the 75 native-edge repos are a finite queue of edge
 swaps, not rewrites.
 
-## Sweep log (2026-12-14)
+## Sweep log (2026-12-14/15)
 
 Verified wasm-clean with no changes: clock, idempotency-kit, cas-kit,
 envstack, amm-core, auditlog, api-types, algo-kit, a11y-kit,
-percentile-kit, validkit, alloc-kit, slab-pool, test-kit, breaker.
+percentile-kit, validkit, alloc-kit, slab-pool, test-kit, breaker,
+a2l-parse, ap-kit, atomic-write-kit, model-router, bar-store-kit,
+bench-kit, analytics-kit.
+
+Fixed:
+- ledger-kit: uuid wasm randomness target-gated.
+- app-error: error-codes 1.0.0 (axum -> mio) updated to 1.1.1.
+
+Classified native-only after investigation:
+- ai-memory: CLI/MCP tooling suite, tokio `full`, process/fs-bound crates.
 
 Fixed (target-gated dependency):
 - cachekit, actor-kit: uuid randomness (`js`) on browser wasm.
