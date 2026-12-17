@@ -76,6 +76,12 @@ Gaps to close first:
   does not reproduce. Next: add per-direction interest tracking to
   MioEngine, then triage the remaining failures. The spike diff is kept
   as `docs/spikes/vane-stage2-spike.patch`.
+- **stage-2 spike, third round (2026-12-17):** re-running the spike now
+  resolves its uring-kit path dependency against whatever branch the
+  shared uring-kit checkout is on (today: another session's
+  `ci/ff4-pin-actions`), so the build sees drifting trait code. The
+  spike must pin uring-kit to a worktree of a specific commit before
+  further debugging; vane's own checkout stays untouched throughout.
 - **stage-2 spike, second round (2026-12-13):** two MioEngine gaps found
   by the vane echo suite were fixed in uring-kit: inline-completed ops now
   still deliver their CQE (`0ff98f9`), and unix connect plus the userspace
