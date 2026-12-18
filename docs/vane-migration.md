@@ -76,6 +76,18 @@ Gaps to close first:
   does not reproduce. Next: add per-direction interest tracking to
   MioEngine, then triage the remaining failures. The spike diff is kept
   as `docs/spikes/vane-stage2-spike.patch`.
+- **stage-2 spike, fourth round (2026-12-18):** with a pinned substrate
+  (uring-kit origin/main + `estate-engine-core = 0.1.2`), the vane echo
+  suite is 7/8 and `client_half_close_is_handled` is deterministic. Traces:
+  after the first accept, mio is polled continuously but epoll reports
+  zero events even when a second client connects; the listener stays
+  registered (no unwatch/remove on it) and a uring-kit-level repro of two
+  sequential accepts passes, so the engine's re-arm is sound and the
+  remaining suspicion is the worker's post-half-close flow (fd 6 is
+  removed but never closed in the trace). Next: strace the test binary
+  (epoll_ctl/epoll_wait/accept4/connect) from a fresh build, and decide
+  whether the worker leaks the half-closed session on the readiness path.
+  Scratch setup lives under `~/dev/scratch/pins/` (durable, uncommitted).
 - **stage-2 spike, third round (2026-12-17):** re-running the spike now
   resolves its uring-kit path dependency against whatever branch the
   shared uring-kit checkout is on (today: another session's
