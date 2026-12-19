@@ -14,10 +14,6 @@ repository = "https://github.com/WyattAu/executor-kit"
 # trait). Hold at the last known-good release; review 2027-01-02, unpin once
 # uring-kit publishes a mio-compiling release. Owner: uring-kit lane.
 uring-kit = "=0.2.1"
-# Companion hold: uring-kit 0.2.1 implements estate-engine-core 0.1.0's
-# Engine trait; 0.1.1 added udp_bind/udp_send_to/udp_return_buffers it lacks
-# (E0046). Same owner and review date as the uring-kit hold above.
-estate-engine-core = "=0.1.0"
 
 # ---------------------------------------------------------------------------
 # Release profile canon (OMNI-CORE): lto=thin, codegen-units=1, strip=true;

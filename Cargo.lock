@@ -462,9 +462,9 @@ dependencies = [
 
 [[package]]
 name = "estate-engine-core"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81339ad5e7cd411362f70498a1e2ab68b76a94724e65163fdfe69511c4c32825"
+checksum = "8ec95f70d52b6271c4fad5ee926a0093daca863164b2dc3a159e07884d2b8fc0"
 
 [[package]]
 name = "exec-compat"
