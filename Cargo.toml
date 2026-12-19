@@ -9,7 +9,11 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/WyattAu/executor-kit"
 
 [workspace.dependencies]
-uring-kit = "0.2"
+# HOLD: uring-kit 0.2.6 (and 0.2.5) fail to compile with the mio feature
+# (mio_engine.rs implements Engine methods absent from estate-engine-core's
+# trait). Hold at the last known-good release; review 2027-01-02, unpin once
+# uring-kit publishes a mio-compiling release. Owner: uring-kit lane.
+uring-kit = "=0.2.1"
 
 # ---------------------------------------------------------------------------
 # Release profile canon (OMNI-CORE): lto=thin, codegen-units=1, strip=true;
