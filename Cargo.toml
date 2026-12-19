@@ -14,6 +14,13 @@ repository = "https://github.com/WyattAu/executor-kit"
 # trait). Hold at the last known-good release; review 2027-01-02, unpin once
 # uring-kit publishes a mio-compiling release. Owner: uring-kit lane.
 uring-kit = "=0.2.1"
+# HOLD: estate-engine-core 0.1.2+ added required Engine trait items
+# (udp_bind, udp_send_to, udp_return_buffers) inside the 0.1.x line, which
+# breaks every published uring-kit impl. Isolated cargo-semver-checks builds
+# resolve the floating "0.1" to latest and fail E0046. Hold at 0.1.1 (last
+# known-good, matches the uring-kit hold above); review 2027-01-02 with the
+# uring-kit unpin, once uring-kit ships udp impls. Owner: uring-kit lane.
+estate-engine-core = "=0.1.1"
 
 # ---------------------------------------------------------------------------
 # Release profile canon (OMNI-CORE): lto=thin, codegen-units=1, strip=true;
