@@ -76,6 +76,13 @@ Gaps to close first:
   does not reproduce. Next: add per-direction interest tracking to
   MioEngine, then triage the remaining failures. The spike diff is kept
   as `docs/spikes/vane-stage2-spike.patch`.
+- **stage-2 spike, fifth round (2026-12-21): vane's echo suite is 8/8.**
+  Root cause of the half-close failure: the mio fallback armed accept as a
+  one-shot retry on an epoll event; when no event arrived, the queued
+  connection was never accepted. Fix in MioEngine: a persistent accept
+  is retried every poll round (it is non-blocking by nature) and drains
+  the whole backlog per retry. Verified by vane's full echo suite in the
+  pinned worktree (8 passed, 30.5s).
 - **stage-2 spike, fourth round (2026-12-18):** with a pinned substrate
   (uring-kit origin/main + `estate-engine-core = 0.1.2`), the vane echo
   suite is 7/8 and `client_half_close_is_handled` is deterministic. Traces:
