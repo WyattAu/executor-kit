@@ -270,3 +270,16 @@ Stopped per the stopping rule:
   issue, not a one-liner, so the sweep stops here.
 - fidan: skipped (checkout on another session's active branch, one
   wasm error untouched).
+
+## Preventive tooling (2026-12-21)
+
+- `scripts/wasm-dep-lint.py` (executor-kit): scans every estate manifest
+  for the wasm-hostile dependency classes and reports them without
+  building anything. Current estate: 47 repos flagged, 0 HIGH, 139 MED,
+  30 LOW (uuid/getrandom/tokio/ring without wasm-aware sections).
+- Fresh-resolution test (before publishing a crate that depends on an
+  estate crate) found a REAL break on its first run: exec-driver 0.3.0 +
+  uring-kit 0.2.6 could not build because estate-engine-core 0.1.4 made
+  the UDP methods required while exec-driver's FileEngine does not
+  implement them. Fixed by publishing estate-engine-core 0.1.5
+  (Unsupported defaults); a fresh consumer now builds clean.
