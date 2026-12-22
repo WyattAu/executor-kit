@@ -40,7 +40,9 @@ three engines (uring, mio, WASI).
 ## Progress
 
 - Step 1: done (`estate-engine-core` 0.1.0 on crates.io).
-- Step 2: done (uring-kit 0.2.0 consumes it; executor-kit on 0.2).
+- Step 2: done (uring-kit consumes it, 0.2.x now 0.2.7; executor-kit on
+  0.2). Two production consumers run on the substrate: vane (PR #3) and
+  uring-http-kit (13/13 tests).
 - Step 3: first slice done: `exec-ops` holds the `OpContext` contract and
   the `FileRead`/`FileWrite` futures; `UringDriver` and the portable
   `FileEngine` both implement `OpContext`, and the same futures run over
