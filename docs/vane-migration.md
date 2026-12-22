@@ -36,7 +36,15 @@ Adopt exec-core at these points when they appear:
 Gate: vane's existing tests and bench unchanged; any executor thread
 costs one core unless multiplexed onto the worker's idle time.
 
-## Stage 2: engine unification (adopt when convenient)
+## Stage 2: engine unification (DONE 2026-12-22)
+
+Vane PR #3 merged: vane's engines are the substrate adapter over
+uring-kit 0.2.7 (persistent-accept fix included), its buffer pool is the
+re-exported estate pool, and its token layout matches the contract. Vane
+is the first production consumer of the estate runtime stack. The one red
+check was pre-existing doc debt (the branch changes no Markdown).
+
+
 
 Replace vane's engine copy with `uring_kit::{UringEngine, MioEngine}`
 (feature `mio` for the readiness fallback). This is the dogfood step:
