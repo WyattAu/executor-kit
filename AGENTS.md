@@ -45,3 +45,15 @@ in the estate-keys skill. Dogfood before writing: `gh search code --owner WyattA
 - `Notify` is single-slot per clone: one `Notify` per waiter, or a later
   registration clobbers the earlier waker.
 <!-- end hand-authored -->
+
+## Where the truth lives
+
+| Concern | File |
+|---|---|
+| Behavior requirements | `REQUIREMENTS.md` |
+| Architecture map | `ARCHITECTURE.md` |
+| Roadmap and current plan | `PLAN.md` |
+| Architecture decision records | `docs/adr/` |
+| WASM lane contract | `docs/wasm-estate.md` |
+| Crate manifest | `Cargo.toml` |
+| Workspace crates | `crates/` |

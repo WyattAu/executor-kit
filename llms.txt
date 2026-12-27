@@ -1,0 +1,11 @@
+# ek-tt
+
+> <!-- gen-agents-md v1 managed: begin (regenerate with scripts/gen-agents-md.py) --> Generated 2026-12-10 from engineering-standards/estate.yml.
+
+- [ARCHITECTURE.md](ARCHITECTURE.md)
+- [Cargo.toml](Cargo.toml)
+- [PLAN.md](PLAN.md)
+- [REQUIREMENTS.md](REQUIREMENTS.md)
+- [crates](crates/)
+- [adr](docs/adr/)
+- [wasm-estate.md](docs/wasm-estate.md)
